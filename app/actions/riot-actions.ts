@@ -1,8 +1,15 @@
 'use server';
 
 import { createClient } from '@supabase/supabase-js';
-import { getPlayerFullData, getPlayerRecentMatches, RiotApiError } from '@/lib/riot-api';
+import {
+  getPlayerFullData,
+  getPlayerRecentMatchesWithMeta,
+  type PlayerMatchesResult,
+  RiotApiError,
+} from '@/lib/riot-api';
 import { requireAuth } from '@/lib/auth';
+import { isDemoLobbyId } from '@/lib/demo-data';
+import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
 import { LobbySettings } from '@/types/database.types';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
@@ -11,6 +18,10 @@ const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
 export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLine: string) {
   try {
+    if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
     const user = await requireAuth();
 
     const trimmedGameName = (gameName || '').trim();
@@ -136,6 +147,10 @@ interface LobbyPlayerWithProfile {
 
 export async function refreshLobbyPlayers(lobbyId: string) {
   try {
+    if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
     const user = await requireAuth();
 
     // Check ownership
@@ -220,8 +235,12 @@ export async function refreshLobbyPlayers(lobbyId: string) {
   }
 }
 
-export async function getPlayerMatchesAction(puuid: string) {
+export async function getPlayerMatchesAction(puuid: string): Promise<PlayerMatchesResult> {
   try {
+    if (puuid.startsWith('demo-') || !hasConfiguredSupabaseAdmin()) {
+      return await getPlayerRecentMatchesWithMeta(puuid, 'LAS');
+    }
+
     const { data: player } = await supabaseAdmin
       .from('players')
       .select('tag_line')
@@ -229,10 +248,10 @@ export async function getPlayerMatchesAction(puuid: string) {
       .single();
 
     const tagLine = player?.tag_line || 'LAS';
-    return await getPlayerRecentMatches(puuid, tagLine);
+    return await getPlayerRecentMatchesWithMeta(puuid, tagLine);
   } catch (error: unknown) {
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
     console.error(`Error in getPlayerMatchesAction for ${puuid}:`, errMsg);
-    return [];
+    return { matches: [], isDemo: false, reason: null };
   }
 }

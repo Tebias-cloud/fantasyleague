@@ -49,7 +49,7 @@ export default function RecentLobbies({ lobbies, title = "Salas Activas Reciente
               className="group bg-slate-900/50 border border-slate-800/80 hover:border-emerald-500/30 rounded-2xl p-5 transition-all duration-300 backdrop-blur-sm flex flex-col sm:flex-row sm:items-center justify-between gap-4"
             >
               <div className="space-y-2">
-                <div className="flex items-center gap-3">
+                <div className="flex items-center gap-3 flex-wrap">
                   <span className="flex h-2.5 w-2.5 relative">
                     <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                     <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-emerald-500"></span>
@@ -57,6 +57,11 @@ export default function RecentLobbies({ lobbies, title = "Salas Activas Reciente
                   <h4 className="text-xl font-bold text-white group-hover:text-emerald-400 transition-colors">
                     {lobby.name}
                   </h4>
+                  {lobby.id.startsWith('demo-') && (
+                    <span className="text-[10px] font-black uppercase tracking-widest px-2 py-0.5 rounded-full bg-amber-500/15 border border-amber-500/30 text-amber-300">
+                      Demo Pública
+                    </span>
+                  )}
                 </div>
                 
                 <div className="flex items-center gap-4 text-xs font-semibold text-slate-500">

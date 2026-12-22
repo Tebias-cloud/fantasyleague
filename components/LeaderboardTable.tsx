@@ -6,10 +6,12 @@
 import { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import PlayerChart from './PlayerChart';
 import GlobalChart from './GlobalChart';
+import { DemoBannerBar } from './DemoBannerBar';
 import { RefreshCw, UserPlus, Search, AlertCircle, Loader2, Timer, Award, ExternalLink, Calendar } from 'lucide-react';
 import { addPlayerToLobby, refreshLobbyPlayers, getPlayerMatchesAction } from '@/app/actions/riot-actions';
 import { getLobbyPlayers } from '@/app/actions/lobby-actions';
-import { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
+import type { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
+import type { DemoModeReason } from '@/lib/demo-mode';
 
 // Caché global en memoria de iconos rotos para evitar parpadeos durante rediseños o renderizados del DOM
 const failedIconsCache = new Set<string>();
@@ -57,11 +59,19 @@ export interface LeaderboardPlayer {
 interface LeaderboardTableProps {
   lobbyId: string;
   isOwner?: boolean;
+  isDemoLobby?: boolean;
+  globalDemoActive?: boolean;
 }
 
-export default function LeaderboardTable({ lobbyId, isOwner = false }: LeaderboardTableProps) {
+export default function LeaderboardTable({
+  lobbyId,
+  isOwner = false,
+  isDemoLobby = false,
+  globalDemoActive = false,
+}: LeaderboardTableProps) {
   const [players, setPlayers] = useState<LeaderboardPlayer[]>([]);
   const [expandedPlayer, setExpandedPlayer] = useState<string | null>(null);
+  const [runtimeDemoReason, setRuntimeDemoReason] = useState<DemoModeReason>(null);
   
   // States para la carga y refresh
   const [isLoadingData, setIsLoadingData] = useState(true);
@@ -173,8 +183,11 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
       if (!playerMatches[puuid]) {
         setLoadingMatches(prev => ({ ...prev, [puuid]: true }));
         try {
-          const matches = await getPlayerMatchesAction(puuid);
-          setPlayerMatches(prev => ({ ...prev, [puuid]: matches }));
+          const result = await getPlayerMatchesAction(puuid);
+          setPlayerMatches(prev => ({ ...prev, [puuid]: result.matches }));
+          if (result.isDemo && !globalDemoActive && !isDemoLobby) {
+            setRuntimeDemoReason(result.reason ?? 'invalid_api_key');
+          }
         } catch (err) {
           console.error("Error loading matches:", err);
         } finally {
@@ -347,6 +360,9 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
 
       {/* Leaderboard Section */}
       <div className="space-y-6">
+        {runtimeDemoReason && !globalDemoActive && !isDemoLobby && (
+          <DemoBannerBar reason={runtimeDemoReason} showShowcaseLink={false} compact />
+        )}
         {!isOwner && error && (
           <div className="flex items-center gap-2 text-red-400 text-xs font-bold bg-red-400/5 border border-red-400/10 p-3 rounded-xl animate-in fade-in slide-in-from-top-1">
             <AlertCircle className="w-4 h-4" />
@@ -358,7 +374,9 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
             <h2 className="text-3xl md:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-white to-slate-400 tracking-tighter uppercase">
               Ranking General
             </h2>
-            <p className="text-sm font-bold text-slate-500 uppercase tracking-widest mt-1">Clasificación en tiempo real de invocadores</p>
+            <p className="text-sm font-bold text-slate-500 uppercase tracking-widest mt-1">
+              Clasificación en tiempo real · Haz clic en un invocador para ver historial y gráfico de LP
+            </p>
           </div>
           {isOwner && (
             <div className="flex items-center gap-3">

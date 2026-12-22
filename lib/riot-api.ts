@@ -1,14 +1,69 @@
 /**
  * Riot Games API Implementation
  * Flow: Account-V1 (PUUID) -> Summoner-V4 (SummonerID) -> League-V4 (Rank Info)
+ * Includes automatic HTTP 429 exponential backoff respecting Retry-After,
+ * and seamless Demo/Fallback mode when RIOT_API_KEY is missing, expired (401/403),
+ * or NEXT_PUBLIC_DEMO_MODE=true.
  */
+
+import {
+  type DemoModeReason,
+  getDemoModeInfo,
+  hasConfiguredRiotApiKey,
+  markRiotApiKeyInvalid,
+  shouldUseRiotDemoFallback,
+} from '@/lib/demo-mode';
+import { getDemoPlayerFullData, getDemoPlayerMatches } from '@/lib/demo-data';
+
+const MAX_429_RETRIES = 3;
+const BASE_BACKOFF_MS = 1000;
+const MAX_RETRY_WAIT_MS = 15000;
+const REQUEST_TIMEOUT_MS = 10000;
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Parses an HTTP Retry-After header (delta-seconds or HTTP-date) into milliseconds.
+ */
+export function parseRetryAfterMs(headerValue: string | null): number | undefined {
+  if (!headerValue) return undefined;
+  const trimmed = headerValue.trim();
+  if (!trimmed) return undefined;
+
+  const seconds = Number(trimmed);
+  if (!Number.isNaN(seconds) && Number.isFinite(seconds) && seconds >= 0) {
+    return Math.round(seconds * 1000);
+  }
+
+  const targetTimestamp = Date.parse(trimmed);
+  if (!Number.isNaN(targetTimestamp)) {
+    return Math.max(0, targetTimestamp - Date.now());
+  }
+
+  return undefined;
+}
+
+/**
+ * Computes the wait delay before retrying after HTTP 429.
+ * Always respects Retry-After as a minimum wait floor while applying exponential backoff.
+ */
+export function computeBackoffDelayMs(attempt: number, retryAfterMs?: number): number {
+  const jitterMs = Math.floor(Math.random() * 250);
+  const exponentialMs = BASE_BACKOFF_MS * Math.pow(2, attempt) + jitterMs;
+  if (retryAfterMs !== undefined) {
+    return Math.max(retryAfterMs, exponentialMs);
+  }
+  return exponentialMs;
+}
 
 function getRiotApiKey(): string {
   const key = process.env.RIOT_API_KEY;
-  if (!key) {
+  if (!key || !hasConfiguredRiotApiKey()) {
     throw new RiotApiError('RIOT_API_KEY is not defined in environment variables.', 500);
   }
-  return key;
+  return key.trim();
 }
 
 export class RiotApiError extends Error {
@@ -111,7 +166,7 @@ export function calculateAbsoluteLP(tier: string, division: string, lp: number):
   };
 
   const baseTier = tierValues[(tier || '').toUpperCase()] || 0;
-  
+
   // Master+ no tienen divisiones en la API de la misma forma (siempre suelen devolver I o vacio)
   if (['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes((tier || '').toUpperCase())) {
     return baseTier + lp;
@@ -124,66 +179,89 @@ export function calculateAbsoluteLP(tier: string, division: string, lp: number):
 async function riotFetch<T>(url: string): Promise<T> {
   const apiKey = getRiotApiKey();
 
-  const controller = new AbortController();
-  const timeoutId = setTimeout(() => controller.abort(), 10000); // 10 second timeout
-
-  try {
-    const response = await fetch(url, {
-      headers: {
-        'X-Riot-Token': apiKey,
-      },
-      signal: controller.signal,
-    });
-
-    clearTimeout(timeoutId);
-
-    if (!response.ok) {
-      const retryAfterHeader = response.headers.get('Retry-After');
-      const retryAfter = retryAfterHeader ? parseInt(retryAfterHeader, 10) : undefined;
-
-      if (response.status === 400) {
-        throw new RiotApiError('BadRequest', 400);
-      }
-      if (response.status === 401 || response.status === 403) {
-        throw new RiotApiError('Forbidden: API Key might be expired or invalid', response.status);
-      }
-      if (response.status === 404) {
-        throw new RiotApiError('NotFound', 404);
-      }
-      if (response.status === 429) {
-        throw new RiotApiError('RateLimit', 429, retryAfter);
-      }
-      if (response.status >= 500) {
-        throw new RiotApiError('RiotServerError', response.status);
-      }
-      throw new RiotApiError(`Riot API Error: ${response.status}`, response.status);
-    }
+  for (let attempt = 0; attempt <= MAX_429_RETRIES; attempt++) {
+    const controller = new AbortController();
+    const timeoutId = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS);
 
     try {
-      return (await response.json()) as T;
-    } catch {
-      throw new RiotApiError('Invalid JSON response from Riot API', response.status);
+      const response = await fetch(url, {
+        headers: {
+          'X-Riot-Token': apiKey,
+        },
+        signal: controller.signal,
+      });
+
+      clearTimeout(timeoutId);
+
+      if (!response.ok) {
+        const retryAfterHeader = response.headers.get('Retry-After');
+        const retryAfterMs = parseRetryAfterMs(retryAfterHeader);
+        const retryAfterSeconds =
+          retryAfterMs !== undefined ? Math.ceil(retryAfterMs / 1000) : undefined;
+
+        if (response.status === 429) {
+          if (attempt < MAX_429_RETRIES) {
+            // Strictly respect Retry-After: never retry earlier than requested,
+            // and abort immediately if Riot asks us to wait longer than our serverless budget.
+            if (retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_WAIT_MS) {
+              throw new RiotApiError('RateLimit', 429, retryAfterSeconds);
+            }
+
+            const delayMs = computeBackoffDelayMs(attempt, retryAfterMs);
+            console.warn(
+              `[Riot API] HTTP 429 rate limited. Backing off ${delayMs}ms before retry ${attempt + 1}/${MAX_429_RETRIES} (Retry-After: ${retryAfterHeader ?? 'none'}).`,
+            );
+            await sleep(delayMs);
+            continue;
+          }
+
+          throw new RiotApiError('RateLimit', 429, retryAfterSeconds);
+        }
+
+        if (response.status === 400) {
+          throw new RiotApiError('BadRequest', 400);
+        }
+        if (response.status === 401 || response.status === 403) {
+          markRiotApiKeyInvalid(response.status);
+          throw new RiotApiError('Forbidden: API Key might be expired or invalid', response.status);
+        }
+        if (response.status === 404) {
+          throw new RiotApiError('NotFound', 404);
+        }
+        if (response.status >= 500) {
+          throw new RiotApiError('RiotServerError', response.status);
+        }
+        throw new RiotApiError(`Riot API Error: ${response.status}`, response.status);
+      }
+
+      try {
+        return (await response.json()) as T;
+      } catch {
+        throw new RiotApiError('Invalid JSON response from Riot API', response.status);
+      }
+    } catch (error: unknown) {
+      clearTimeout(timeoutId);
+      if (error instanceof RiotApiError) {
+        throw error;
+      }
+      if (error instanceof Error && error.name === 'AbortError') {
+        throw new RiotApiError('Timeout: Riot API request took too long', 408);
+      }
+      const message = error instanceof Error ? error.message : 'Unknown network error';
+      throw new RiotApiError(message);
     }
-  } catch (error: unknown) {
-    clearTimeout(timeoutId);
-    if (error instanceof RiotApiError) {
-      throw error;
-    }
-    if (error instanceof Error && error.name === 'AbortError') {
-      throw new RiotApiError('Timeout: Riot API request took too long', 408);
-    }
-    const message = error instanceof Error ? error.message : 'Unknown network error';
-    throw new RiotApiError(message);
   }
+
+  throw new RiotApiError('RateLimit', 429);
 }
 
 export function getRouteByTag(tagLine: string): { region: string; platform: string } {
   const tag = (tagLine || '').toUpperCase().trim();
-  
+
   // Default to LAS
   let region = 'americas';
   let platform = 'la2';
-  
+
   if (['EUW', 'EUW1', 'EUNE', 'EUN1', 'TR', 'RU'].some(t => tag.includes(t))) {
     region = 'europe';
     platform = tag.includes('EUN') ? 'eun1' : tag.includes('TR') ? 'tr1' : tag.includes('RU') ? 'ru' : 'euw1';
@@ -205,11 +283,15 @@ export function getRouteByTag(tagLine: string): { region: string; platform: stri
     else if (tag.includes('TW')) platform = 'tw2';
     else if (tag.includes('VN')) platform = 'vn2';
   }
-  
+
   return { region, platform };
 }
 
 export async function getPlayerFullData(gameName: string, tagLine: string): Promise<LeagueInfo> {
+  if (shouldUseRiotDemoFallback()) {
+    return getDemoPlayerFullData(gameName, tagLine);
+  }
+
   const { region, platform } = getRouteByTag(tagLine);
   try {
     // Paso 1: Account-V1 (Obtener PUUID)
@@ -265,6 +347,10 @@ export async function getPlayerFullData(gameName: string, tagLine: string): Prom
       profile_icon_id: profileIconId,
     };
   } catch (error: unknown) {
+    if (error instanceof RiotApiError && (error.status === 401 || error.status === 403)) {
+      markRiotApiKeyInvalid(error.status);
+      return getDemoPlayerFullData(gameName, tagLine);
+    }
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Riot API] Error fetching data for ${gameName}#${tagLine}:`, message);
     throw error;
@@ -295,30 +381,50 @@ export interface MatchInfo {
   participants: ParticipantMatchInfo[];
 }
 
-export async function getPlayerRecentMatches(puuid: string, tagLine: string = 'LAS'): Promise<MatchInfo[]> {
+export interface PlayerMatchesResult {
+  matches: MatchInfo[];
+  isDemo: boolean;
+  reason: DemoModeReason;
+}
+
+export async function getPlayerRecentMatchesWithMeta(
+  puuid: string,
+  tagLine: string = 'LAS',
+): Promise<PlayerMatchesResult> {
+  if (puuid.startsWith('demo-') || shouldUseRiotDemoFallback()) {
+    const info = getDemoModeInfo();
+    return {
+      matches: getDemoPlayerMatches(puuid, tagLine),
+      isDemo: true,
+      reason: puuid.startsWith('demo-') ? (info.reason ?? 'demo_lobby') : info.reason,
+    };
+  }
+
   const { region } = getRouteByTag(tagLine);
   try {
     // Obtener los últimos 5 IDs de partidas
     const matchesUrl = `https://${region}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=5`;
     const matchIds = await riotFetch<string[]>(matchesUrl);
 
-    const matchPromises = matchIds.map(async (matchId) => {
+    const results: MatchInfo[] = [];
+
+    // Consultar detalles secuencialmente para respetar los límites de ráfaga de Riot
+    for (const matchId of matchIds) {
       try {
         const detailUrl = `https://${region}.api.riotgames.com/lol/match/v5/matches/${matchId}`;
         const matchDetail = await riotFetch<RiotMatchDetail>(detailUrl);
-        
-        // Buscar el participante que corresponda a nuestro PUUID
+
         const participant = matchDetail.info.participants.find(
-          (p) => p.puuid === puuid
+          (p) => p.puuid === puuid,
         );
 
-        if (!participant) return null;
+        if (!participant) continue;
 
         const kills = participant.kills;
         const deaths = participant.deaths;
         const assists = participant.assists;
         const kda = deaths === 0 ? 'Perfect' : ((kills + assists) / deaths).toFixed(2);
-        
+
         const cs = participant.totalMinionsKilled + participant.neutralMinionsKilled;
         const items = [
           participant.item0,
@@ -327,7 +433,7 @@ export async function getPlayerRecentMatches(puuid: string, tagLine: string = 'L
           participant.item3,
           participant.item4,
           participant.item5,
-          participant.item6
+          participant.item6,
         ];
 
         const participants: ParticipantMatchInfo[] = matchDetail.info.participants.map((p) => ({
@@ -335,10 +441,10 @@ export async function getPlayerRecentMatches(puuid: string, tagLine: string = 'L
           tagLine: p.riotIdTagline || '',
           championName: p.championName,
           puuid: p.puuid,
-          isCurrent: p.puuid === puuid
+          isCurrent: p.puuid === puuid,
         }));
 
-        return {
+        results.push({
           matchId,
           win: participant.win,
           championName: participant.championName,
@@ -351,20 +457,42 @@ export async function getPlayerRecentMatches(puuid: string, tagLine: string = 'L
           gameDuration: matchDetail.info.gameDuration,
           cs,
           items,
-          participants
-        };
+          participants,
+        });
       } catch (err: unknown) {
+        if (err instanceof RiotApiError && (err.status === 401 || err.status === 403)) {
+          markRiotApiKeyInvalid(err.status);
+          return {
+            matches: getDemoPlayerMatches(puuid, tagLine),
+            isDemo: true,
+            reason: 'invalid_api_key',
+          };
+        }
         const errMsg = err instanceof Error ? err.message : 'Unknown error';
         console.error(`Error fetching match detail for ${matchId}:`, errMsg);
-        return null;
       }
-    });
+    }
 
-    const results = await Promise.all(matchPromises);
-    return results.filter((m): m is MatchInfo => m !== null);
+    return { matches: results, isDemo: false, reason: null };
   } catch (error: unknown) {
+    if (error instanceof RiotApiError && (error.status === 401 || error.status === 403)) {
+      markRiotApiKeyInvalid(error.status);
+      return {
+        matches: getDemoPlayerMatches(puuid, tagLine),
+        isDemo: true,
+        reason: 'invalid_api_key',
+      };
+    }
     const message = error instanceof Error ? error.message : 'Unknown error';
     console.error(`[Riot API] Error fetching matches for ${puuid}:`, message);
-    return [];
+    return { matches: [], isDemo: false, reason: null };
   }
+}
+
+export async function getPlayerRecentMatches(
+  puuid: string,
+  tagLine: string = 'LAS',
+): Promise<MatchInfo[]> {
+  const { matches } = await getPlayerRecentMatchesWithMeta(puuid, tagLine);
+  return matches;
 }

@@ -13,28 +13,48 @@ export interface SimulatedPlayer {
 }
 
 const BOT_NAMES = [
-  "YasuoMain", "TeemoOnetrick", "FakerWannabe", "ChovyFan", "Dopa", 
-  "Tyler1", "Gosu", "Uzi", "ShowMaker", "Caps", 
+  "YasuoMain", "TeemoOnetrick", "FakerWannabe", "ChovyFan", "Dopa",
+  "Tyler1", "Gosu", "Uzi", "ShowMaker", "Caps",
   "Perkz", "Doublelift", "Bjergsen", "Rookie", "TheShy"
 ];
 
 const BOT_TAGS = ["NA1", "EUW", "KR", "LAS", "BR1", "OCE"];
 
+/**
+ * Deterministic PRNG (Mulberry32) used by demo fallback generation so
+ * server renders and client follow-up fetches stay consistent.
+ */
+export function createSeededRandom(seed: number): () => number {
+  let state = seed >>> 0;
+  return () => {
+    state = (state + 0x6d2b79f5) >>> 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
 // Función inversa de cálculo de ELO
 export function getTierFromAbsoluteLP(absLp: number): { tier: string; division: string; lp: number } {
   if (absLp < 0) return { tier: "IRON", division: "IV", lp: 0 };
-  
+
   if (absLp >= 2800) {
-    // Master, Grandmaster, Challenger (Simplificaremos a Master para la tabla)
-    return { tier: "MASTER", division: "I", lp: absLp - 2800 };
+    const masterLp = absLp - 2800;
+    if (masterLp >= 1000) {
+      return { tier: "CHALLENGER", division: "I", lp: masterLp };
+    }
+    if (masterLp >= 500) {
+      return { tier: "GRANDMASTER", division: "I", lp: masterLp };
+    }
+    return { tier: "MASTER", division: "I", lp: masterLp };
   }
 
   const tiers = ["IRON", "BRONZE", "SILVER", "GOLD", "PLATINUM", "EMERALD", "DIAMOND"];
   const divisions = ["IV", "III", "II", "I"];
-  
+
   const tierIndex = Math.min(Math.floor(absLp / 400), 6);
   const remainderLpInTier = absLp % 400;
-  
+
   const divisionIndex = Math.floor(remainderLpInTier / 100);
   const remainingLp = remainderLpInTier % 100;
 
@@ -45,6 +65,85 @@ export function getTierFromAbsoluteLP(absLp: number): { tier: string; division: 
   };
 }
 
+export interface DeterministicHistoryOptions {
+  seed: number;
+  startAbsoluteLp: number;
+  dateLabels: string[];
+  trend?: 'climbing' | 'streak' | 'tilted' | 'steady';
+}
+
+export function generateDeterministicHistory({
+  seed,
+  startAbsoluteLp,
+  dateLabels,
+  trend = 'steady',
+}: DeterministicHistoryOptions): {
+  history: { date: string; lp: number }[];
+  currentAbsoluteLp: number;
+  wins: number;
+  losses: number;
+  winrate: number;
+} {
+  const rand = createSeededRandom(seed);
+  let currentLp = startAbsoluteLp;
+  let wins = 0;
+  let losses = 0;
+  const history: { date: string; lp: number }[] = [];
+
+  for (let i = 0; i < dateLabels.length; i++) {
+    const isLastThree = i >= dateLabels.length - 3;
+    const gamesToday = 2 + Math.floor(rand() * 4);
+
+    if (i === 0) {
+      history.push({ date: dateLabels[i], lp: currentLp });
+      continue;
+    }
+
+    let winChance = 0.52;
+    if (trend === 'streak') {
+      winChance = isLastThree ? 0.85 : 0.6;
+    } else if (trend === 'climbing') {
+      winChance = 0.64;
+    } else if (trend === 'tilted') {
+      winChance = isLastThree ? 0.18 : 0.42;
+    }
+
+    let dayDelta = 0;
+    for (let g = 0; g < gamesToday; g++) {
+      if (rand() < winChance) {
+        wins++;
+        dayDelta += 20 + Math.floor(rand() * 6);
+      } else {
+        losses++;
+        dayDelta -= 18 + Math.floor(rand() * 6);
+      }
+    }
+
+    // Guarantee clear visual badge signals on the final 3 snapshots for streak / tilted trends.
+    if (trend === 'streak' && isLastThree && dayDelta <= 0) {
+      dayDelta = 24 + Math.floor(rand() * 16);
+      wins += 2;
+    } else if (trend === 'tilted' && isLastThree && dayDelta >= 0) {
+      dayDelta = -(22 + Math.floor(rand() * 18));
+      losses += 2;
+    }
+
+    currentLp = Math.max(100, currentLp + dayDelta);
+    history.push({ date: dateLabels[i], lp: currentLp });
+  }
+
+  const total = wins + losses;
+  const winrate = total > 0 ? Math.round((wins / total) * 100) : 50;
+
+  return {
+    history,
+    currentAbsoluteLp: currentLp,
+    wins,
+    losses,
+    winrate,
+  };
+}
+
 export function generateAgents(count: number, days: number = 30): SimulatedPlayer[] {
   const agents: SimulatedPlayer[] = [];
 
@@ -52,16 +151,16 @@ export function generateAgents(count: number, days: number = 30): SimulatedPlaye
     // Escoger nombre y tag aleatorio
     const name = BOT_NAMES[Math.floor(Math.random() * BOT_NAMES.length)] + Math.floor(Math.random() * 999);
     const tag = BOT_TAGS[Math.floor(Math.random() * BOT_TAGS.length)];
-    
+
     // Rango inicial aleatorio entre Silver IV (800) y Diamond I (2799)
     const startAbsoluteLp = 800 + Math.floor(Math.random() * 2000);
-    
+
     let currentAbsoluteLp = startAbsoluteLp;
     let totalWins = 0;
     let totalLosses = 0;
-    
+
     const history: { date: string; lp: number }[] = [];
-    
+
     // Máquina de estados para el comportamiento del jugador
     type PlayerState = 'NORMAL' | 'WINSTREAK' | 'LOSERS_QUEUE';
     let currentState: PlayerState = 'NORMAL';
@@ -70,7 +169,7 @@ export function generateAgents(count: number, days: number = 30): SimulatedPlaye
     for (let day = 1; day <= days; day++) {
       // Juegos por día (2 a 8)
       const gamesToday = 2 + Math.floor(Math.random() * 7);
-      
+
       // Manejar transiciones de estado
       if (daysInState <= 0) {
         const rand = Math.random();

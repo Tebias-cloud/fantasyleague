@@ -4,6 +4,8 @@ import { redirect } from 'next/navigation';
 import { Trophy } from 'lucide-react';
 import Link from 'next/link';
 
+export const dynamic = 'force-dynamic';
+
 export const metadata = {
   title: 'Iniciar sesión — LoL Fantasy League',
 };

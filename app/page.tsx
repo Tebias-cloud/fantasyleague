@@ -1,13 +1,15 @@
 import CreateLobbyForm from "@/components/CreateLobbyForm";
 import RecentLobbies from "@/components/RecentLobbies";
-import { Trophy, Swords, TrendingUp, ArrowRight, ArrowDown } from "lucide-react";
+import { Trophy, Swords, TrendingUp, ArrowRight, ArrowDown, Eye } from "lucide-react";
 import Link from 'next/link';
 import { getRecentLobbies } from "@/app/actions/lobby-actions";
+import { DEMO_SHOWCASE_LOBBY_ID } from "@/lib/demo-data";
 
 export const dynamic = 'force-dynamic';
 
 export default async function Home() {
   const recentLobbies = await getRecentLobbies();
+  const featuredLobbyId = recentLobbies[0]?.id ?? DEMO_SHOWCASE_LOBBY_ID;
 
   return (
     <main className="min-h-screen bg-slate-950 relative overflow-hidden">
@@ -30,7 +32,14 @@ export default async function Home() {
           </p>
           
           {/* Navegación rápida (Elimina la adivinanza de hacer scroll) */}
-          <div className="pt-4 flex justify-center gap-4">
+          <div className="pt-4 flex flex-wrap justify-center gap-3 sm:gap-4">
+            <Link
+              href={`/lobbies/${featuredLobbyId}`}
+              className="inline-flex items-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold px-6 py-3 rounded-xl transition-all duration-300 shadow-[0_0_20px_rgba(16,185,129,0.25)]"
+            >
+              <Eye className="w-4 h-4" />
+              Explorar Sala Pública
+            </Link>
             <a 
               href="#recent-lobbies"
               className="inline-flex items-center gap-2 bg-slate-900/60 hover:bg-slate-900 border border-slate-800 hover:border-slate-700/80 text-emerald-400 hover:text-emerald-300 font-bold px-6 py-3 rounded-xl transition-all duration-300 backdrop-blur-sm shadow-sm"
