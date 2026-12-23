@@ -15,9 +15,12 @@ export interface DemoLobbyRecord {
   end_date: string;
   active: boolean;
   created_by: null;
+  plan_tier: string;
   settings: {
     onlyUnranked: boolean;
     maxPlayers: number;
+    refreshCooldownMinutes: number;
+    lastRefreshedAt: string;
   };
 }
 
@@ -294,6 +297,7 @@ export function isDemoLobbyId(id: string): boolean {
 export function getDemoLobbies(): DemoLobbyRecord[] {
   const now = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
+  const minuteMs = 60 * 1000;
 
   return [
     {
@@ -303,7 +307,13 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       end_date: new Date(now + 16 * dayMs).toISOString(),
       active: true,
       created_by: null,
-      settings: { onlyUnranked: false, maxPlayers: 10 },
+      plan_tier: 'free',
+      settings: {
+        onlyUnranked: false,
+        maxPlayers: 10,
+        refreshCooldownMinutes: 180,
+        lastRefreshedAt: new Date(now - 14 * minuteMs).toISOString(),
+      },
     },
     {
       id: DEMO_LAS_LOBBY_ID,
@@ -312,7 +322,13 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       end_date: new Date(now + 9 * dayMs).toISOString(),
       active: true,
       created_by: null,
-      settings: { onlyUnranked: false, maxPlayers: 10 },
+      plan_tier: 'pro',
+      settings: {
+        onlyUnranked: false,
+        maxPlayers: 10,
+        refreshCooldownMinutes: 15,
+        lastRefreshedAt: new Date(now - 6 * minuteMs).toISOString(),
+      },
     },
   ];
 }

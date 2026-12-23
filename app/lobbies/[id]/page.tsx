@@ -5,6 +5,7 @@ import Link from 'next/link';
 import { ArrowLeft } from 'lucide-react';
 import LobbyAdminControls from '@/components/LobbyAdminControls';
 import { DemoBannerBar } from '@/components/DemoBannerBar';
+import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
 import { getAuthUser } from '@/lib/auth';
 import { getDemoLobbyById } from '@/lib/demo-data';
 import { getDemoModeInfo, hasConfiguredSupabase } from '@/lib/demo-mode';
@@ -57,7 +58,13 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
     notFound();
   }
 
-  const user = isDemoLobby ? null : await getAuthUser();
+  // Strictly read from Supabase cache (or demo dataset) — zero Riot API calls on page load/reload.
+  const [user, initialPlayers, initialRefreshStatus] = await Promise.all([
+    isDemoLobby ? Promise.resolve(null) : getAuthUser(),
+    getLobbyPlayers(id),
+    getLobbyRefreshStatus(id),
+  ]);
+
   const isOwner = Boolean(!isDemoLobby && user && lobby.created_by && user.id === lobby.created_by);
 
   // Calcular días restantes
@@ -112,6 +119,8 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
           isOwner={isOwner}
           isDemoLobby={isDemoLobby}
           globalDemoActive={globalDemoInfo.isDemo}
+          initialPlayers={initialPlayers}
+          initialRefreshStatus={initialRefreshStatus}
         />
       </div>
     </main>

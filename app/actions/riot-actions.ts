@@ -10,11 +10,25 @@ import {
 import { requireAuth } from '@/lib/auth';
 import { isDemoLobbyId } from '@/lib/demo-data';
 import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
+import {
+  evaluateRefreshCooldown,
+  formatCooldownPolicyEs,
+  formatRemainingCooldownEs,
+  type RefreshCooldownStatus,
+} from '@/lib/refresh-policy';
+import {
+  getCachedPlayerMatches,
+  invalidatePlayerMatchCache,
+  setCachedPlayerMatches,
+} from '@/lib/match-cache';
 import { LobbySettings } from '@/types/database.types';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder-service-role-key';
 const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+
+// Prevent concurrent refresh requests for the same lobby from bypassing cooldown checks.
+const inFlightLobbyRefreshes = new Set<string>();
 
 export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLine: string) {
   try {
@@ -145,7 +159,14 @@ interface LobbyPlayerWithProfile {
   }[] | null;
 }
 
-export async function refreshLobbyPlayers(lobbyId: string) {
+export interface RefreshLobbyResult {
+  success?: boolean;
+  error?: string;
+  cooldownStatus?: RefreshCooldownStatus;
+}
+
+export async function refreshLobbyPlayers(lobbyId: string): Promise<RefreshLobbyResult> {
+  let lockAcquired = false;
   try {
     if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
       return { error: 'Las salas de demostración son de solo lectura.' };
@@ -153,19 +174,43 @@ export async function refreshLobbyPlayers(lobbyId: string) {
 
     const user = await requireAuth();
 
-    // Check ownership
-    const { data: lobby, error: lobbyFetchError } = await supabaseAdmin
+    // Check ownership, settings, and plan_tier (with graceful fallback if plan_tier is not migrated yet)
+    let createdBy: string | null = null;
+    let existingSettings: LobbySettings = {};
+    let planTier: string | null = 'free';
+
+    const { data: lobbyWithTier, error: lobbyFetchError } = await supabaseAdmin
       .from('lobbies')
-      .select('created_by')
+      .select('created_by, settings, plan_tier')
       .eq('id', lobbyId)
       .single();
 
-    if (lobbyFetchError || !lobby) {
+    if (lobbyFetchError && lobbyFetchError.code === '42703') {
+      const { data: legacyLobby, error: legacyError } = await supabaseAdmin
+        .from('lobbies')
+        .select('created_by, settings')
+        .eq('id', lobbyId)
+        .single();
+
+      if (legacyError || !legacyLobby) {
+        return { error: 'Sala no encontrada.' };
+      }
+      createdBy = legacyLobby.created_by;
+      existingSettings = (legacyLobby.settings || {}) as LobbySettings;
+    } else if (lobbyFetchError || !lobbyWithTier) {
       return { error: 'Sala no encontrada.' };
+    } else {
+      createdBy = lobbyWithTier.created_by;
+      existingSettings = (lobbyWithTier.settings || {}) as LobbySettings;
+      planTier = typeof lobbyWithTier.plan_tier === 'string' ? lobbyWithTier.plan_tier : 'free';
     }
 
-    if (!lobby.created_by || lobby.created_by !== user.id) {
+    if (!createdBy || createdBy !== user.id) {
       return { error: 'Solo el creador de la sala puede actualizar los datos de los jugadores.' };
+    }
+
+    if (inFlightLobbyRefreshes.has(lobbyId)) {
+      return { error: 'Ya hay una actualización en curso para esta sala. Espera unos segundos.' };
     }
 
     const { data: lobbyPlayers, error: fetchError } = await supabaseAdmin
@@ -176,9 +221,44 @@ export async function refreshLobbyPlayers(lobbyId: string) {
     if (fetchError || !lobbyPlayers) throw fetchError;
 
     const typedLobbyPlayers = lobbyPlayers as unknown as LobbyPlayerWithProfile[];
+    const puuids = typedLobbyPlayers.map((lp) => lp.player_puuid).filter(Boolean);
+
+    // Resolve persisted last refresh timestamp (settings JSONB, falling back to newest snapshot)
+    let lastRefreshedAt = existingSettings.lastRefreshedAt ?? null;
+    if (!lastRefreshedAt && puuids.length > 0) {
+      const { data: latestSnap } = await supabaseAdmin
+        .from('player_snapshots')
+        .select('created_at')
+        .in('player_puuid', puuids)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestSnap?.created_at) {
+        lastRefreshedAt = latestSnap.created_at;
+      }
+    }
+
+    // Server-enforced per-lobby cooldown check before making ANY Riot API calls
+    const currentCooldown = evaluateRefreshCooldown({
+      planTier,
+      settings: existingSettings,
+      lastRefreshedAt,
+    });
+
+    if (!currentCooldown.canRefresh) {
+      return {
+        error: `Esta sala tiene un cooldown de ${formatCooldownPolicyEs(currentCooldown.cooldownMinutes)}. Podrás actualizar nuevamente en ${formatRemainingCooldownEs(currentCooldown.remainingSeconds)}.`,
+        cooldownStatus: currentCooldown,
+      };
+    }
+
+    inFlightLobbyRefreshes.add(lobbyId);
+    lockAcquired = true;
+
     const newSnapshots = [];
 
-    // Iterar secuencialmente para cuidar el Rate Limit (Development key limits)
+    // Iterar secuencialmente para cuidar el Rate Limit (Development/Production key limits)
     for (const lp of typedLobbyPlayers) {
       if (!lp.players) continue;
       const p = Array.isArray(lp.players) ? lp.players[0] : lp.players;
@@ -224,7 +304,31 @@ export async function refreshLobbyPlayers(lobbyId: string) {
       if (insertError) throw insertError;
     }
 
-    return { success: true };
+    const refreshedAt = new Date().toISOString();
+    const updatedSettings: LobbySettings = {
+      ...existingSettings,
+      lastRefreshedAt: refreshedAt,
+    };
+
+    const { error: settingsUpdateError } = await supabaseAdmin
+      .from('lobbies')
+      .update({ settings: updatedSettings })
+      .eq('id', lobbyId);
+
+    if (settingsUpdateError) {
+      console.error('Error persisting lastRefreshedAt in lobby settings:', settingsUpdateError);
+    }
+
+    // Invalidate server match cache for refreshed players so subsequent expansions pick up fresh games
+    invalidatePlayerMatchCache(puuids);
+
+    const updatedCooldown = evaluateRefreshCooldown({
+      planTier,
+      settings: updatedSettings,
+      lastRefreshedAt: refreshedAt,
+    });
+
+    return { success: true, cooldownStatus: updatedCooldown };
   } catch (error: unknown) {
     if (error instanceof Error && error.message.startsWith('UNAUTHORIZED')) {
       return { error: 'Debes iniciar sesión para actualizar los jugadores.' };
@@ -232,6 +336,10 @@ export async function refreshLobbyPlayers(lobbyId: string) {
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
     console.error('Error al actualizar jugadores:', errMsg);
     return { error: 'Ocurrió un error al actualizar los datos.' };
+  } finally {
+    if (lockAcquired) {
+      inFlightLobbyRefreshes.delete(lobbyId);
+    }
   }
 }
 
@@ -241,6 +349,11 @@ export async function getPlayerMatchesAction(puuid: string): Promise<PlayerMatch
       return await getPlayerRecentMatchesWithMeta(puuid, 'LAS');
     }
 
+    const cached = getCachedPlayerMatches(puuid);
+    if (cached) {
+      return cached;
+    }
+
     const { data: player } = await supabaseAdmin
       .from('players')
       .select('tag_line')
@@ -248,7 +361,13 @@ export async function getPlayerMatchesAction(puuid: string): Promise<PlayerMatch
       .single();
 
     const tagLine = player?.tag_line || 'LAS';
-    return await getPlayerRecentMatchesWithMeta(puuid, tagLine);
+    const result = await getPlayerRecentMatchesWithMeta(puuid, tagLine);
+
+    if (result.matches.length > 0) {
+      setCachedPlayerMatches(puuid, result);
+    }
+
+    return result;
   } catch (error: unknown) {
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
     console.error(`Error in getPlayerMatchesAction for ${puuid}:`, errMsg);

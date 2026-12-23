@@ -24,7 +24,7 @@ interface PlayerChartProps {
 const PlayerChart = React.memo(function PlayerChart({ data, color = "#10b981" }: PlayerChartProps) {
   return (
     <div className="h-48 w-full mt-4 bg-slate-900/50 p-4 rounded-xl border border-slate-800">
-      <ResponsiveContainer width="100%" height="100%">
+      <ResponsiveContainer width="100%" height="100%" initialDimension={{ width: 520, height: 192 }}>
         <LineChart data={data} margin={{ top: 5, right: 20, bottom: 5, left: 0 }}>
           <CartesianGrid strokeDasharray="3 3" stroke="#334155" vertical={false} />
           <XAxis 

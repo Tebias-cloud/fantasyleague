@@ -7,11 +7,17 @@ import { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import PlayerChart from './PlayerChart';
 import GlobalChart from './GlobalChart';
 import { DemoBannerBar } from './DemoBannerBar';
-import { RefreshCw, UserPlus, Search, AlertCircle, Loader2, Timer, Award, ExternalLink, Calendar } from 'lucide-react';
+import { RefreshCw, UserPlus, Search, AlertCircle, Loader2, Timer, Award, ExternalLink, Calendar, Clock } from 'lucide-react';
 import { addPlayerToLobby, refreshLobbyPlayers, getPlayerMatchesAction } from '@/app/actions/riot-actions';
-import { getLobbyPlayers } from '@/app/actions/lobby-actions';
+import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
 import type { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
 import type { DemoModeReason } from '@/lib/demo-mode';
+import {
+  formatCooldownPolicyEs,
+  formatLastUpdatedEs,
+  formatRemainingCooldownEs,
+  type RefreshCooldownStatus,
+} from '@/lib/refresh-policy';
 
 // Caché global en memoria de iconos rotos para evitar parpadeos durante rediseños o renderizados del DOM
 const failedIconsCache = new Set<string>();
@@ -61,6 +67,8 @@ interface LeaderboardTableProps {
   isOwner?: boolean;
   isDemoLobby?: boolean;
   globalDemoActive?: boolean;
+  initialPlayers?: LeaderboardPlayer[];
+  initialRefreshStatus?: RefreshCooldownStatus;
 }
 
 export default function LeaderboardTable({
@@ -68,15 +76,20 @@ export default function LeaderboardTable({
   isOwner = false,
   isDemoLobby = false,
   globalDemoActive = false,
+  initialPlayers,
+  initialRefreshStatus,
 }: LeaderboardTableProps) {
-  const [players, setPlayers] = useState<LeaderboardPlayer[]>([]);
+  const [players, setPlayers] = useState<LeaderboardPlayer[]>(() => initialPlayers ?? []);
   const [expandedPlayer, setExpandedPlayer] = useState<string | null>(null);
   const [runtimeDemoReason, setRuntimeDemoReason] = useState<DemoModeReason>(null);
+  const [refreshStatus, setRefreshStatus] = useState<RefreshCooldownStatus | null>(
+    () => initialRefreshStatus ?? null,
+  );
   
   // States para la carga y refresh
-  const [isLoadingData, setIsLoadingData] = useState(true);
+  const [isLoadingData, setIsLoadingData] = useState(() => initialPlayers === undefined);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [cooldown, setCooldown] = useState(0); // Cooldown en segundos
+  const [cooldown, setCooldown] = useState(() => initialRefreshStatus?.remainingSeconds ?? 0); // Cooldown en segundos (respaldado por servidor)
   
   // Search state
   const [gameName, setGameName] = useState('');
@@ -94,8 +107,13 @@ export default function LeaderboardTable({
 
   const fetchPlayers = useCallback(async () => {
     try {
-      const data = await getLobbyPlayers(lobbyId);
+      const [data, status] = await Promise.all([
+        getLobbyPlayers(lobbyId),
+        getLobbyRefreshStatus(lobbyId),
+      ]);
       setPlayers(data);
+      setRefreshStatus(status);
+      setCooldown(status.remainingSeconds);
     } catch (err) {
       console.error(err);
       setError("Error al cargar los jugadores de la sala.");
@@ -104,13 +122,18 @@ export default function LeaderboardTable({
     }
   }, [lobbyId]);
 
-  // Cargar datos inicialmente
+  // Cargar datos inicialmente solo si no vinieron pre-cargados desde SSR (siempre desde Supabase/Demo, nunca Riot)
   useEffect(() => {
+    if (initialPlayers !== undefined && initialRefreshStatus !== undefined) {
+      return;
+    }
     let isMounted = true;
-    getLobbyPlayers(lobbyId)
-      .then((data) => {
+    Promise.all([getLobbyPlayers(lobbyId), getLobbyRefreshStatus(lobbyId)])
+      .then(([data, status]) => {
         if (isMounted) {
           setPlayers(data);
+          setRefreshStatus(status);
+          setCooldown(status.remainingSeconds);
           setIsLoadingData(false);
         }
       })
@@ -124,7 +147,7 @@ export default function LeaderboardTable({
     return () => {
       isMounted = false;
     };
-  }, [lobbyId]);
+  }, [lobbyId, initialPlayers, initialRefreshStatus]);
 
   // Actualizar el reloj cada segundo
   useEffect(() => {
@@ -162,11 +185,14 @@ export default function LeaderboardTable({
     setError(null);
     try {
       const result = await refreshLobbyPlayers(lobbyId);
+      if (result.cooldownStatus) {
+        setRefreshStatus(result.cooldownStatus);
+        setCooldown(result.cooldownStatus.remainingSeconds);
+      }
       if (result.error) {
         setError(result.error);
       } else {
         await fetchPlayers();
-        setCooldown(120); // 2 minutos de cooldown
       }
     } catch {
       setError("Error inesperado al actualizar.");
@@ -307,7 +333,7 @@ export default function LeaderboardTable({
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
                   <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
                 </span>
-                <span>Actualizado</span>
+                <span>{formatLastUpdatedEs(refreshStatus?.lastRefreshedAt ?? null, currentTimeMs)}</span>
               </div>
               <span className="text-slate-700">|</span>
               <div className="flex items-center gap-1 text-slate-400">
@@ -375,8 +401,24 @@ export default function LeaderboardTable({
               Ranking General
             </h2>
             <p className="text-sm font-bold text-slate-500 uppercase tracking-widest mt-1">
-              Clasificación en tiempo real · Haz clic en un invocador para ver historial y gráfico de LP
+              Clasificación en caché · Haz clic en un invocador para ver historial y gráfico de LP
             </p>
+            <div className="mt-2.5 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-slate-400">
+              <span className="inline-flex items-center gap-1.5 bg-slate-900/80 border border-slate-800 rounded-lg px-2.5 py-1 text-slate-300">
+                <Clock className="w-3.5 h-3.5 text-emerald-400" />
+                {formatLastUpdatedEs(refreshStatus?.lastRefreshedAt ?? null, currentTimeMs)}
+              </span>
+              {refreshStatus && (
+                <span className="inline-flex items-center gap-1 bg-slate-900/50 border border-slate-800/80 rounded-lg px-2.5 py-1 text-slate-400">
+                  Cooldown de sala: <strong className="text-slate-200">{formatCooldownPolicyEs(refreshStatus.cooldownMinutes)}</strong>
+                  {refreshStatus.planTier === 'pro' && (
+                    <span className="ml-1 text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
+                      Pro
+                    </span>
+                  )}
+                </span>
+              )}
+            </div>
           </div>
           {isOwner && (
             <div className="flex items-center gap-3">
@@ -392,7 +434,7 @@ export default function LeaderboardTable({
                 {cooldown > 0 ? (
                   <>
                     <Timer className="w-4 h-4 text-orange-500" />
-                    Espera {Math.floor(cooldown / 60)}:{(cooldown % 60).toString().padStart(2, '0')}
+                    Espera {formatRemainingCooldownEs(cooldown)}
                   </>
                 ) : isRefreshing ? (
                   <>
