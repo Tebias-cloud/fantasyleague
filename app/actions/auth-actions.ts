@@ -1,6 +1,7 @@
 'use server';
 
 import { createClient } from '@/lib/supabase/server';
+import { hasConfiguredSupabase } from '@/lib/demo-mode';
 import { redirect } from 'next/navigation';
 
 /**
@@ -11,6 +12,10 @@ export async function sendMagicLink(
   _prevState: string | null,
   formData: FormData,
 ): Promise<string | null> {
+  if (!hasConfiguredSupabase()) {
+    return 'La autenticación por Magic Link no está configurada en este entorno. Puedes explorar las salas públicas sin iniciar sesión.';
+  }
+
   const email = formData.get('email');
 
   if (typeof email !== 'string' || !email.trim()) {
@@ -54,7 +59,9 @@ export async function sendMagicLink(
  * Signs the current user out and redirects to the home page.
  */
 export async function signOut(): Promise<void> {
-  const supabase = await createClient();
-  await supabase.auth.signOut();
+  if (hasConfiguredSupabase()) {
+    const supabase = await createClient();
+    await supabase.auth.signOut();
+  }
   redirect('/');
 }

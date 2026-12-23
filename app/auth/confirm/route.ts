@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { hasConfiguredSupabase } from '@/lib/demo-mode';
 import type { EmailOtpType } from '@supabase/supabase-js';
 import { redirect } from 'next/navigation';
 import { type NextRequest } from 'next/server';
@@ -15,6 +16,10 @@ import { type NextRequest } from 'next/server';
  *   https://your-domain.com/auth/confirm        (production)
  */
 export async function GET(request: NextRequest) {
+  if (!hasConfiguredSupabase()) {
+    redirect('/auth/error?error=Autenticaci%C3%B3n+no+configurada+en+modo+demostraci%C3%B3n');
+  }
+
   const { searchParams } = new URL(request.url);
   const code = searchParams.get('code');
   const token_hash = searchParams.get('token_hash');

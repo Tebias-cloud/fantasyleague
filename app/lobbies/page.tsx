@@ -1,12 +1,14 @@
 import RecentLobbies from "@/components/RecentLobbies";
 import { getAllLobbies } from "@/app/actions/lobby-actions";
+import { DEMO_SHOWCASE_LOBBY_ID } from "@/lib/demo-data";
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Sparkles } from 'lucide-react';
 
 export const dynamic = 'force-dynamic';
 
 export default async function AllLobbiesPage() {
   const allLobbies = await getAllLobbies();
+  const hasShowcaseInList = allLobbies.some((lobby) => lobby.id === DEMO_SHOWCASE_LOBBY_ID);
 
   return (
     <main className="min-h-screen bg-slate-950 relative overflow-hidden py-12 px-4 sm:px-6">
@@ -33,9 +35,33 @@ export default async function AllLobbiesPage() {
             Últimas Salas
           </h1>
           <p className="text-slate-400 font-medium">
-            Explora las competencias más recientes (hasta 50 salas).
+            Explora las competencias públicas más recientes (acceso abierto sin iniciar sesión).
           </p>
         </header>
+
+        {!hasShowcaseInList && (
+          <div className="bg-emerald-500/5 border border-emerald-500/20 rounded-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="space-y-1">
+              <div className="inline-flex items-center gap-1.5 text-[10px] font-black uppercase tracking-widest text-emerald-400">
+                <Sparkles className="w-3.5 h-3.5" />
+                Sala Pública Interactiva
+              </div>
+              <p className="text-sm font-semibold text-white">
+                SoloQ Challenge 2026 — Demo Pública
+              </p>
+              <p className="text-xs text-slate-400">
+                Explora un ranking completo con gráficos de evolución de ELO e historial de partidas sin iniciar sesión.
+              </p>
+            </div>
+            <Link
+              href={`/lobbies/${DEMO_SHOWCASE_LOBBY_ID}`}
+              className="inline-flex items-center justify-center gap-2 bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-sm py-2.5 px-5 rounded-xl transition-all shrink-0"
+            >
+              Ver Demo
+              <ArrowRight className="w-4 h-4" />
+            </Link>
+          </div>
+        )}
 
         <RecentLobbies lobbies={allLobbies} title="Directorio de Salas" />
       </div>

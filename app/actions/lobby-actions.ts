@@ -3,6 +3,19 @@
 import { createClient } from '@supabase/supabase-js';
 import { calculateAbsoluteLP, getPlayerFullData } from '@/lib/riot-api';
 import { requireAuth } from '@/lib/auth';
+import {
+  getDemoLobbies,
+  getDemoLobbyById,
+  getDemoLobbyPlayers,
+  isDemoLobbyId,
+} from '@/lib/demo-data';
+import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
+import {
+  DEFAULT_FREE_COOLDOWN_MINUTES,
+  evaluateRefreshCooldown,
+  type RefreshCooldownStatus,
+} from '@/lib/refresh-policy';
+import type { LobbySettings } from '@/types/database.types';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder-service-role-key';
@@ -17,6 +30,10 @@ export async function createLobby(formData: {
   maxPlayers: number;
   players: string;
 }) {
+  if (isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+    throw new Error('La creación de salas está deshabilitada en Modo Demostración. Puedes explorar las salas públicas disponibles.');
+  }
+
   // Gate: only authenticated users can create lobbies.
   const user = await requireAuth();
 
@@ -47,6 +64,8 @@ export async function createLobby(formData: {
         settings: {
           onlyUnranked: Boolean(formData.onlyUnranked),
           maxPlayers: Number(formData.maxPlayers) || 10,
+          refreshCooldownMinutes: DEFAULT_FREE_COOLDOWN_MINUTES,
+          lastRefreshedAt: new Date().toISOString(),
         },
         active: true,
         created_by: user.id,
@@ -147,7 +166,81 @@ interface RawLobbyPlayerRow {
   player: RawPlayer | RawPlayer[] | null;
 }
 
+export async function getLobbyRefreshStatus(lobbyId: string): Promise<RefreshCooldownStatus> {
+  const demoLobby = getDemoLobbyById(lobbyId);
+  if (demoLobby) {
+    return evaluateRefreshCooldown({
+      planTier: demoLobby.plan_tier,
+      settings: demoLobby.settings,
+    });
+  }
+
+  if (!hasConfiguredSupabaseAdmin()) {
+    return evaluateRefreshCooldown({});
+  }
+
+  let settings: LobbySettings | null = null;
+  let planTier: string | null = 'free';
+
+  const { data: lobbyWithTier, error: tierError } = await supabaseAdmin
+    .from('lobbies')
+    .select('settings, plan_tier')
+    .eq('id', lobbyId)
+    .single();
+
+  if (tierError && tierError.code === '42703') {
+    const { data: legacyLobby } = await supabaseAdmin
+      .from('lobbies')
+      .select('settings')
+      .eq('id', lobbyId)
+      .single();
+    settings = (legacyLobby?.settings as LobbySettings | null) ?? null;
+  } else if (lobbyWithTier) {
+    settings = (lobbyWithTier.settings as LobbySettings | null) ?? null;
+    planTier = typeof lobbyWithTier.plan_tier === 'string' ? lobbyWithTier.plan_tier : 'free';
+  }
+
+  let lastRefreshedAt = settings?.lastRefreshedAt ?? null;
+
+  // Legacy fallback: derive last refresh timestamp from the newest snapshot in this lobby
+  if (!lastRefreshedAt) {
+    const { data: lobbyPlayers } = await supabaseAdmin
+      .from('lobby_players')
+      .select('player_puuid')
+      .eq('lobby_id', lobbyId);
+
+    const puuids = (lobbyPlayers ?? []).map((row) => row.player_puuid).filter(Boolean);
+    if (puuids.length > 0) {
+      const { data: latestSnap } = await supabaseAdmin
+        .from('player_snapshots')
+        .select('created_at')
+        .in('player_puuid', puuids)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestSnap?.created_at) {
+        lastRefreshedAt = latestSnap.created_at;
+      }
+    }
+  }
+
+  return evaluateRefreshCooldown({
+    planTier,
+    settings,
+    lastRefreshedAt,
+  });
+}
+
 export async function getLobbyPlayers(lobbyId: string) {
+  if (isDemoLobbyId(lobbyId)) {
+    return getDemoLobbyPlayers(lobbyId);
+  }
+
+  if (!hasConfiguredSupabaseAdmin()) {
+    return [];
+  }
+
   const { data, error } = await supabaseAdmin
     .from('lobby_players')
     .select(`
@@ -253,6 +346,10 @@ export async function getLobbyPlayers(lobbyId: string) {
 }
 
 export async function getRecentLobbies() {
+  if (isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+    return getDemoLobbies();
+  }
+
   const { data, error } = await supabaseAdmin
     .from('lobbies')
     .select('id, name, start_date, end_date, active')
@@ -262,13 +359,21 @@ export async function getRecentLobbies() {
 
   if (error) {
     console.error("Error fetching recent lobbies:", error);
-    return [];
+    return getDemoLobbies();
+  }
+
+  if (!data || data.length === 0) {
+    return getDemoLobbies();
   }
 
   return data;
 }
 
 export async function getAllLobbies() {
+  if (isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+    return getDemoLobbies();
+  }
+
   const { data, error } = await supabaseAdmin
     .from('lobbies')
     .select('id, name, start_date, end_date, active')
@@ -277,7 +382,11 @@ export async function getAllLobbies() {
 
   if (error) {
     console.error("Error fetching all lobbies:", error);
-    return [];
+    return getDemoLobbies();
+  }
+
+  if (!data || data.length === 0) {
+    return getDemoLobbies();
   }
 
   return data;
@@ -285,6 +394,10 @@ export async function getAllLobbies() {
 
 export async function updateLobby(id: string, data: { name?: string; end_date?: string }) {
   try {
+    if (isDemoLobbyId(id) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
     const user = await requireAuth();
 
     // Check ownership
@@ -345,6 +458,10 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
 
 export async function deleteLobby(id: string) {
   try {
+    if (isDemoLobbyId(id) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
     const user = await requireAuth();
 
     // Check ownership

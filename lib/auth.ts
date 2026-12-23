@@ -1,4 +1,5 @@
 import { createClient } from '@/lib/supabase/server';
+import { hasConfiguredSupabase } from '@/lib/demo-mode';
 
 export interface AuthUser {
   id: string;
@@ -7,23 +8,33 @@ export interface AuthUser {
 
 /**
  * Returns the authenticated user from the current server-side session.
- * Returns null if the user is not authenticated.
+ * Returns null if the user is not authenticated or if Supabase is not configured.
  *
  * Use this in Server Components to read the current user without throwing.
  * Use requireAuth() in Server Actions that need a guaranteed identity.
  */
 export async function getAuthUser(): Promise<AuthUser | null> {
-  const supabase = await createClient();
-  const { data, error } = await supabase.auth.getClaims();
-
-  if (error || !data?.claims) {
+  if (!hasConfiguredSupabase()) {
     return null;
   }
 
-  return {
-    id: data.claims.sub,
-    email: data.claims.email as string | undefined,
-  };
+  try {
+    const supabase = await createClient();
+    const { data, error } = await supabase.auth.getClaims();
+
+    if (error || !data?.claims) {
+      return null;
+    }
+
+    return {
+      id: data.claims.sub,
+      email: data.claims.email as string | undefined,
+    };
+  } catch (error: unknown) {
+    const msg = error instanceof Error ? error.message : 'Unknown auth error';
+    console.warn('[Auth] Failed to read session, continuing as guest:', msg);
+    return null;
+  }
 }
 
 /**
