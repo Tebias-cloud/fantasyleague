@@ -40,6 +40,14 @@ import {
   getItemIconUrl,
   getProfileIconUrl,
 } from '@/lib/ddragon';
+import {
+  DEFAULT_RIOT_PLATFORM,
+  RIOT_PLATFORMS,
+  getOpGgProfileUrl,
+  getPlatformConfig,
+  getUGgProfileUrl,
+  type RiotPlatform,
+} from '@/lib/riot-regions';
 
 const failedIconsCache = new Set<string>();
 
@@ -79,6 +87,7 @@ export interface LeaderboardPlayer {
   puuid: string;
   game_name: string;
   tag_line: string;
+  platform?: RiotPlatform;
   profile_icon_id: number | null;
   start_absolute_lp: number;
   current_absolute_lp: number;
@@ -108,6 +117,7 @@ interface LeaderboardTableProps {
   initialPlayers?: LeaderboardPlayer[];
   initialRefreshStatus?: RefreshCooldownStatus;
   ddragonVersion?: string;
+  defaultPlatform?: RiotPlatform;
 }
 
 type StatusBadgeType = 'streak' | 'cold' | 'climbing' | 'falling';
@@ -140,6 +150,7 @@ export default function LeaderboardTable({
   initialPlayers,
   initialRefreshStatus,
   ddragonVersion = FALLBACK_DDRAGON_VERSION,
+  defaultPlatform = DEFAULT_RIOT_PLATFORM,
 }: LeaderboardTableProps) {
   const [players, setPlayers] = useState<LeaderboardPlayer[]>(() => initialPlayers ?? []);
   const [expandedPlayer, setExpandedPlayer] = useState<string | null>(null);
@@ -154,6 +165,7 @@ export default function LeaderboardTable({
 
   const [gameName, setGameName] = useState('');
   const [tagLine, setTagLine] = useState('');
+  const [selectedPlatform, setSelectedPlatform] = useState<RiotPlatform>(defaultPlatform);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -284,7 +296,7 @@ export default function LeaderboardTable({
     setIsLoading(true);
 
     try {
-      const result = await addPlayerToLobby(lobbyId, gameName, tagLine);
+      const result = await addPlayerToLobby(lobbyId, gameName, tagLine, selectedPlatform);
 
       if (result.error) {
         setError(result.error);
@@ -391,7 +403,10 @@ export default function LeaderboardTable({
             </div>
           </div>
 
-          <form onSubmit={handleAddPlayer} className="grid grid-cols-1 md:grid-cols-[1fr_115px_auto] gap-3">
+          <form
+            onSubmit={handleAddPlayer}
+            className="grid grid-cols-1 md:grid-cols-[1fr_115px_150px_auto] gap-3"
+          >
             <div className="relative group">
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-[#D4AF5A] transition-colors" />
               <input
@@ -416,6 +431,18 @@ export default function LeaderboardTable({
                 required
               />
             </div>
+            <select
+              aria-label="Servidor del invocador"
+              value={selectedPlatform}
+              onChange={(e) => setSelectedPlatform(e.target.value as RiotPlatform)}
+              className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 px-3 text-xs font-medium text-slate-200 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors cursor-pointer"
+            >
+              {RIOT_PLATFORMS.map((region) => (
+                <option key={region.platform} value={region.platform} className="bg-[#10141D]">
+                  {region.shortLabel}
+                </option>
+              ))}
+            </select>
             <button
               type="submit"
               disabled={isLoading}
@@ -622,6 +649,9 @@ export default function LeaderboardTable({
                           <span className="text-xs text-slate-500 font-medium">
                             #{player.tag_line}
                           </span>
+                          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-slate-400">
+                            {getPlatformConfig(player.platform).code}
+                          </span>
                           {statusBadge && (
                             <span
                               title={statusBadge.desc}
@@ -762,7 +792,7 @@ export default function LeaderboardTable({
 
                               <div className="flex gap-2 justify-center pt-3 border-t border-white/[0.06]">
                                 <a
-                                  href={`https://www.op.gg/summoners/las/${encodeURIComponent(player.game_name)}-${encodeURIComponent(player.tag_line)}`}
+                                  href={getOpGgProfileUrl(player.platform, player.game_name, player.tag_line)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-lg transition-colors"
@@ -770,7 +800,7 @@ export default function LeaderboardTable({
                                   OP.GG <ExternalLink className="w-3 h-3 text-slate-500" />
                                 </a>
                                 <a
-                                  href={`https://u.gg/lol/profile/la2/${encodeURIComponent(player.game_name)}-${encodeURIComponent(player.tag_line)}/overview`}
+                                  href={getUGgProfileUrl(player.platform, player.game_name, player.tag_line)}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-lg transition-colors"

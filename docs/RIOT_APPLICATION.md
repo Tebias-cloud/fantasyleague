@@ -53,23 +53,24 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 > ### Endpoints Used & Exact Flow
 >
 > 1. **`account-v1` — `GET /riot/account/v1/accounts/by-riot-id/{gameName}/{tagLine}`**
->    - **Regional cluster routing:** `americas`, `europe`, `asia`, or `sea` derived from the player's tag/server.
+>    - **Regional cluster routing:** Strictly `americas`, `europe`, or `asia` resolved from the player's explicitly selected server (`players.platform`, defaulting to `la2`). All SEA platforms (`oc1`, `sg2`, `tw2`, `vn2`) route `account-v1` via `asia` (never `sea`).
 >    - **Purpose:** Resolves a user-supplied Riot ID (`GameName#TAG`) to the player's canonical `puuid`, `gameName`, and `tagLine` when adding a player to a lobby or refreshing lobby metadata.
 >
 > 2. **`summoner-v4` — `GET /lol/summoner/v4/summoners/by-puuid/{puuid}`**
->    - **Platform routing:** `na1`, `la1`, `la2`, `br1`, `euw1`, `eun1`, `tr1`, `ru`, `kr`, `jp1`, `oc1`, `ph2`, `sg2`, `th2`, `tw2`, `vn2`.
+>    - **Platform routing:** Explicitly selected official platform host persisted in `players.platform`: `la2`, `la1`, `na1`, `br1`, `euw1`, `eun1`, `tr1`, `ru`, `kr`, `jp1`, `oc1`, `sg2`, `tw2`, `vn2`.
 >    - **Purpose:** Retrieves `profileIconId` so the player's official summoner avatar can be rendered via Data Dragon.
 >
 > 3. **`league-v4` — `GET /lol/league/v4/entries/by-puuid/{puuid}`**
->    - **Platform routing:** Same platform host as `summoner-v4`.
+>    - **Platform routing:** Same explicitly selected platform host as `summoner-v4`.
 >    - **Purpose:** Reads the player's `RANKED_SOLO_5x5` entry (`tier`, `rank`, `leaguePoints`, `wins`, `losses`) to calculate normalized absolute LP, record immutable time-series snapshots in `player_snapshots`, and render LP delta rankings, W/L balance, and ELO charts. Players without a SoloQ placement are gracefully stored as `UNRANKED`.
 >
 > 4. **`match-v5` — `GET /lol/match/v5/matches/by-puuid/{puuid}/ids?start=0&count=5` & `GET /lol/match/v5/matches/{matchId}`**
->    - **Regional cluster routing:** Same cluster host as `account-v1`.
+>    - **Regional cluster routing:** `americas`, `europe`, `asia`, or `sea` derived from `players.platform` (SEA platforms `oc1`, `sg2`, `tw2`, `vn2` route `match-v5` to `sea`; `kr` and `jp1` route to `asia`).
 >    - **Purpose:** Triggered **strictly on-demand** only when a visitor explicitly expands a player row to inspect their last 5 recent games (champion played, win/loss, KDA, CS/min, item build via Data Dragon, duration, and 5v5 participant roster). Responses are cached server-side to prevent repeat requests.
 >
-> ### Defensive Response Parsing
+> ### Defensive Routing & Response Parsing
 >
+> - Every outgoing URL is validated against an explicit endpoint-to-host allowlist (`lib/riot-regions.ts` / `isAllowedRiotUrl`) before calling `fetch`, ensuring invalid cluster/endpoint combinations are rejected locally and never produce spurious `403` responses.
 > - All response handling fails gracefully strictly on HTTP status codes without assuming a JSON body on non-200 responses.
 > - Every DTO parser normalizes omitted/empty Riot fields (`0`, `""`, `[]`, `null`) with safe defaults (`?? 0`, `?? ''`, `?? []`, `?? false`).
 >

@@ -11,6 +11,7 @@ export type Json =
 export interface LobbySettings {
   onlyUnranked?: boolean;
   maxPlayers?: number;
+  defaultPlatform?: string;
   refreshCooldownMinutes?: number;
   lastRefreshedAt?: string;
   [key: string]: Json | undefined;

@@ -1,11 +1,16 @@
 /**
  * Riot Games API Implementation
- * Flow: Account-V1 (PUUID) -> Summoner-V4 (Profile Icon) -> League-V4 (Rank Info) -> Match-V5 (On-demand)
+ * Flow:
+ * - Account-V1 (americas | europe | asia ONLY — SEA platforms route via asia) -> PUUID
+ * - Summoner-V4 (platform host: la2, na1, euw1, etc.) -> Profile Icon
+ * - League-V4 (platform host) -> SoloQ Rank Info
+ * - Match-V5 (americas | europe | asia | sea — SEA platforms route via sea) -> Recent Matches
  *
  * Hardening:
+ * - Strict route allowlist validation before calling fetch so malformed routes can NEVER trigger
+ *   a spurious 403 that poisons the global Demo Fallback state.
  * - Safe defaults (?? 0, ?? '', ?? [], ?? false) for all Riot DTOs because Riot omits zero/empty fields.
- * - Shared per-host HTTP 429 circuit-breaker honoring Retry-After and X-Rate-Limit-Type
- *   (underlying service 429s without X-Rate-Limit-Type pause conservatively without aggressive retries).
+ * - Shared per-host HTTP 429 circuit-breaker honoring Retry-After and X-Rate-Limit-Type.
  * - Seamless automatic Demo/Fallback mode when RIOT_API_KEY is missing, expired (401/403),
  *   or NEXT_PUBLIC_DEMO_MODE=true.
  */
@@ -18,12 +23,48 @@ import {
   shouldUseRiotDemoFallback,
 } from '@/lib/demo-mode';
 import { getDemoPlayerFullData, getDemoPlayerMatches } from '@/lib/demo-data';
+import {
+  type AccountCluster,
+  type MatchCluster,
+  type RiotPlatform,
+  DEFAULT_RIOT_PLATFORM,
+  RIOT_PLATFORM_MAP,
+  VALID_ACCOUNT_CLUSTERS,
+  VALID_MATCH_CLUSTERS,
+  getAccountClusterForPlatform,
+  getMatchClusterForPlatform,
+  getPlatformConfig,
+  inferPlatformFromTag,
+  normalizePlatform,
+} from '@/lib/riot-regions';
+
+export {
+  DEFAULT_RIOT_PLATFORM,
+  getAccountClusterForPlatform,
+  getMatchClusterForPlatform,
+  getPlatformConfig,
+  inferPlatformFromTag,
+  normalizePlatform,
+  type AccountCluster,
+  type MatchCluster,
+  type RiotPlatform,
+};
 
 const MAX_429_RETRIES = 3;
 const BASE_BACKOFF_MS = 1000;
 const MAX_RETRY_WAIT_MS = 15000;
 const UNDERLYING_SERVICE_COOLDOWN_MS = 10000;
 const REQUEST_TIMEOUT_MS = 10000;
+
+const VALID_ACCOUNT_HOSTS = new Set(
+  Array.from(VALID_ACCOUNT_CLUSTERS).map((c) => `${c}.api.riotgames.com`),
+);
+const VALID_MATCH_HOSTS = new Set(
+  Array.from(VALID_MATCH_CLUSTERS).map((c) => `${c}.api.riotgames.com`),
+);
+const VALID_PLATFORM_HOSTS = new Set(
+  Object.keys(RIOT_PLATFORM_MAP).map((p) => `${p}.api.riotgames.com`),
+);
 
 // Shared per-host rate-limit pause map (e.g. americas.api.riotgames.com, la2.api.riotgames.com)
 const hostRateLimitedUntil = new Map<string, number>();
@@ -53,6 +94,32 @@ function recordHostRateLimit(host: string, waitMs: number, nowMs: number = Date.
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/**
+ * Validates that a Riot API URL uses an allowed host for its endpoint family
+ * BEFORE sending any HTTP request (prevents e.g. calling account-v1 on sea.api.riotgames.com).
+ */
+export function isAllowedRiotUrl(url: string): boolean {
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return false;
+    const host = parsed.host.toLowerCase();
+    const pathname = parsed.pathname;
+
+    if (pathname.startsWith('/riot/account/v1/')) {
+      return VALID_ACCOUNT_HOSTS.has(host);
+    }
+    if (pathname.startsWith('/lol/match/v5/')) {
+      return VALID_MATCH_HOSTS.has(host);
+    }
+    if (pathname.startsWith('/lol/summoner/v4/') || pathname.startsWith('/lol/league/v4/')) {
+      return VALID_PLATFORM_HOSTS.has(host);
+    }
+    return false;
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -115,6 +182,7 @@ export interface LeagueInfo {
   game_name: string;
   tag_line: string;
   puuid: string;
+  platform: RiotPlatform;
   tier: string;
   division: string;
   lp: number;
@@ -204,7 +272,6 @@ export function calculateAbsoluteLP(tier: string, division: string, lp: number):
   const normalizedTier = (tier || '').toUpperCase();
   const baseTier = tierValues[normalizedTier] || 0;
 
-  // Master+ no tienen divisiones en la API de la misma forma (siempre suelen devolver I o vacio)
   if (['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(normalizedTier)) {
     return baseTier + safeLp;
   }
@@ -214,11 +281,16 @@ export function calculateAbsoluteLP(tier: string, division: string, lp: number):
 }
 
 async function riotFetch<T>(url: string): Promise<T> {
+  // Never issue an outgoing request against an unsupported host/endpoint pair
+  // (prevents spurious 403s from poisoning the global Demo Fallback state).
+  if (!isAllowedRiotUrl(url)) {
+    throw new RiotApiError(`Invalid Riot API route: ${url}`, 400);
+  }
+
   const apiKey = getRiotApiKey();
   const host = new URL(url).host;
 
   for (let attempt = 0; attempt <= MAX_429_RETRIES; attempt++) {
-    // Check shared per-host circuit-breaker before making any outgoing call
     const pausedMs = getHostRateLimitRemainingMs(host);
     if (pausedMs > 0) {
       const pausedSeconds = Math.ceil(pausedMs / 1000);
@@ -252,9 +324,6 @@ async function riotFetch<T>(url: string): Promise<T> {
           retryAfterMs !== undefined ? Math.ceil(retryAfterMs / 1000) : undefined;
 
         if (response.status === 429) {
-          // Per Riot docs: when X-Rate-Limit-Type is absent, the 429 came from an underlying
-          // backend service rather than edge infrastructure. Pause this host conservatively
-          // and do NOT hammer it with aggressive retries.
           if (!rateLimitType) {
             const pauseMs = retryAfterMs ?? UNDERLYING_SERVICE_COOLDOWN_MS;
             recordHostRateLimit(host, pauseMs);
@@ -268,8 +337,6 @@ async function riotFetch<T>(url: string): Promise<T> {
           recordHostRateLimit(host, retryAfterMs ?? delayMs);
 
           if (attempt < MAX_429_RETRIES) {
-            // Strictly respect Retry-After: never retry earlier than requested,
-            // and abort immediately if Riot asks us to wait longer than our serverless budget.
             if (retryAfterMs !== undefined && retryAfterMs > MAX_RETRY_WAIT_MS) {
               throw new RiotApiError('RateLimit', 429, retryAfterSeconds, rateLimitType);
             }
@@ -288,6 +355,8 @@ async function riotFetch<T>(url: string): Promise<T> {
           throw new RiotApiError('BadRequest', 400);
         }
         if (response.status === 401 || response.status === 403) {
+          // Route was already validated by isAllowedRiotUrl(url), so 401/403 indicates
+          // an invalid/expired/unauthorized API key.
           markRiotApiKeyInvalid(response.status);
           throw new RiotApiError('Forbidden: API Key might be expired or invalid', response.status);
         }
@@ -321,47 +390,46 @@ async function riotFetch<T>(url: string): Promise<T> {
   throw new RiotApiError('RateLimit', 429);
 }
 
-export function getRouteByTag(tagLine: string): { region: string; platform: string } {
-  const tag = (tagLine || '').toUpperCase().trim();
+/**
+ * Legacy helper kept for backwards compatibility.
+ * Resolves exact platform/clusters without loose substring matching (e.g. `#RVN` will NOT match VN).
+ */
+export function getRouteByTag(
+  tagLine: string,
+  explicitPlatform?: string | null,
+): {
+  region: MatchCluster;
+  accountRegion: AccountCluster;
+  matchRegion: MatchCluster;
+  platform: RiotPlatform;
+} {
+  const platform = explicitPlatform
+    ? normalizePlatform(explicitPlatform)
+    : inferPlatformFromTag(tagLine, DEFAULT_RIOT_PLATFORM);
+  const cfg = getPlatformConfig(platform);
 
-  // Default to LAS
-  let region = 'americas';
-  let platform = 'la2';
-
-  if (['EUW', 'EUW1', 'EUNE', 'EUN1', 'TR', 'RU'].some(t => tag.includes(t))) {
-    region = 'europe';
-    platform = tag.includes('EUN') ? 'eun1' : tag.includes('TR') ? 'tr1' : tag.includes('RU') ? 'ru' : 'euw1';
-  } else if (['KR', 'KR1', 'JP', 'JP1'].some(t => tag.includes(t))) {
-    region = 'asia';
-    platform = tag.includes('JP') ? 'jp1' : 'kr';
-  } else if (['NA', 'NA1', 'LAN', 'LA1', 'LAS', 'LA2', 'BR', 'BR1'].some(t => tag.includes(t))) {
-    region = 'americas';
-    if (tag.includes('NA')) platform = 'na1';
-    else if (tag.includes('LAN') || tag.includes('LA1')) platform = 'la1';
-    else if (tag.includes('LAS') || tag.includes('LA2')) platform = 'la2';
-    else if (tag.includes('BR')) platform = 'br1';
-  } else if (['OCE', 'OC1', 'PH', 'SG', 'TH', 'TW', 'VN'].some(t => tag.includes(t))) {
-    region = 'sea';
-    if (tag.includes('OCE') || tag.includes('OC1')) platform = 'oc1';
-    else if (tag.includes('PH')) platform = 'ph2';
-    else if (tag.includes('SG')) platform = 'sg2';
-    else if (tag.includes('TH')) platform = 'th2';
-    else if (tag.includes('TW')) platform = 'tw2';
-    else if (tag.includes('VN')) platform = 'vn2';
-  }
-
-  return { region, platform };
+  return {
+    region: cfg.matchCluster,
+    accountRegion: cfg.accountCluster,
+    matchRegion: cfg.matchCluster,
+    platform: cfg.platform,
+  };
 }
 
-export async function getPlayerFullData(gameName: string, tagLine: string): Promise<LeagueInfo> {
+export async function getPlayerFullData(
+  gameName: string,
+  tagLine: string,
+  explicitPlatform?: string | null,
+): Promise<LeagueInfo> {
+  const { platform, accountRegion } = getRouteByTag(tagLine, explicitPlatform);
+
   if (shouldUseRiotDemoFallback()) {
-    return getDemoPlayerFullData(gameName, tagLine);
+    return getDemoPlayerFullData(gameName, tagLine, platform);
   }
 
-  const { region, platform } = getRouteByTag(tagLine);
   try {
-    // Paso 1: Account-V1 (Obtener PUUID)
-    const accountUrl = `https://${region}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`;
+    // Paso 1: Account-V1 (ONLY americas | europe | asia — SEA platforms use asia)
+    const accountUrl = `https://${accountRegion}.api.riotgames.com/riot/account/v1/accounts/by-riot-id/${encodeURIComponent(gameName)}/${encodeURIComponent(tagLine)}`;
     const accountData = await riotFetch<RiotAccount>(accountUrl);
     const puuid = accountData?.puuid ?? '';
     if (!puuid) {
@@ -371,17 +439,16 @@ export async function getPlayerFullData(gameName: string, tagLine: string): Prom
     const resolvedGameName = accountData?.gameName ?? gameName.trim();
     const resolvedTagLine = accountData?.tagLine ?? tagLine.trim();
 
-    // Paso 2: Summoner-V4 (Obtener Profile Icon)
+    // Paso 2: Summoner-V4 (platform host)
     const summonerUrl = `https://${platform}.api.riotgames.com/lol/summoner/v4/summoners/by-puuid/${puuid}`;
     const summonerData = await riotFetch<RiotSummoner>(summonerUrl);
     const profileIconId = summonerData?.profileIconId ?? 0;
 
-    // Paso 3: League-V4 (Obtener info de SoloQ por PUUID)
+    // Paso 3: League-V4 (platform host)
     const leagueUrl = `https://${platform}.api.riotgames.com/lol/league/v4/entries/by-puuid/${puuid}`;
     const rawLeagueEntries = await riotFetch<RiotLeagueEntry[]>(leagueUrl);
     const leagueEntries = Array.isArray(rawLeagueEntries) ? rawLeagueEntries : [];
 
-    // Buscar SoloQ (RANKED_SOLO_5x5)
     const soloQ = leagueEntries.find((entry) => entry?.queueType === 'RANKED_SOLO_5x5');
 
     if (!soloQ) {
@@ -389,6 +456,7 @@ export async function getPlayerFullData(gameName: string, tagLine: string): Prom
         game_name: resolvedGameName,
         tag_line: resolvedTagLine,
         puuid,
+        platform,
         tier: 'UNRANKED',
         division: '',
         lp: 0,
@@ -412,6 +480,7 @@ export async function getPlayerFullData(gameName: string, tagLine: string): Prom
       game_name: resolvedGameName,
       tag_line: resolvedTagLine,
       puuid,
+      platform,
       tier,
       division,
       lp,
@@ -424,10 +493,10 @@ export async function getPlayerFullData(gameName: string, tagLine: string): Prom
   } catch (error: unknown) {
     if (error instanceof RiotApiError && (error.status === 401 || error.status === 403)) {
       markRiotApiKeyInvalid(error.status);
-      return getDemoPlayerFullData(gameName, tagLine);
+      return getDemoPlayerFullData(gameName, tagLine, platform);
     }
     const message = error instanceof Error ? error.message : 'Unknown error';
-    console.error(`[Riot API] Error fetching data for ${gameName}#${tagLine}:`, message);
+    console.error(`[Riot API] Error fetching data for ${gameName}#${tagLine} (${platform}):`, message);
     throw error;
   }
 }
@@ -465,6 +534,7 @@ export interface PlayerMatchesResult {
 export async function getPlayerRecentMatchesWithMeta(
   puuid: string,
   tagLine: string = 'LAS',
+  explicitPlatform?: string | null,
 ): Promise<PlayerMatchesResult> {
   if (puuid.startsWith('demo-') || shouldUseRiotDemoFallback()) {
     const info = getDemoModeInfo();
@@ -475,19 +545,18 @@ export async function getPlayerRecentMatchesWithMeta(
     };
   }
 
-  const { region } = getRouteByTag(tagLine);
+  const { matchRegion } = getRouteByTag(tagLine, explicitPlatform);
   try {
-    // Obtener los últimos 5 IDs de partidas
-    const matchesUrl = `https://${region}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=5`;
+    // Match-V5 supports americas | europe | asia | sea (SEA platforms route via sea)
+    const matchesUrl = `https://${matchRegion}.api.riotgames.com/lol/match/v5/matches/by-puuid/${puuid}/ids?start=0&count=5`;
     const rawMatchIds = await riotFetch<string[]>(matchesUrl);
     const matchIds = Array.isArray(rawMatchIds) ? rawMatchIds : [];
 
     const results: MatchInfo[] = [];
 
-    // Consultar detalles secuencialmente para respetar los límites de ráfaga de Riot
     for (const matchId of matchIds) {
       try {
-        const detailUrl = `https://${region}.api.riotgames.com/lol/match/v5/matches/${matchId}`;
+        const detailUrl = `https://${matchRegion}.api.riotgames.com/lol/match/v5/matches/${matchId}`;
         const matchDetail = await riotFetch<RiotMatchDetail>(detailUrl);
         const info = matchDetail?.info;
         const rawParticipants = Array.isArray(info?.participants) ? info.participants : [];
@@ -544,7 +613,6 @@ export async function getPlayerRecentMatchesWithMeta(
           };
         }
         if (err instanceof RiotApiError && err.status === 429) {
-          // Stop requesting more match details if rate limited
           break;
         }
         const errMsg = err instanceof Error ? err.message : 'Unknown error';
@@ -571,7 +639,8 @@ export async function getPlayerRecentMatchesWithMeta(
 export async function getPlayerRecentMatches(
   puuid: string,
   tagLine: string = 'LAS',
+  explicitPlatform?: string | null,
 ): Promise<MatchInfo[]> {
-  const { matches } = await getPlayerRecentMatchesWithMeta(puuid, tagLine);
+  const { matches } = await getPlayerRecentMatchesWithMeta(puuid, tagLine, explicitPlatform);
   return matches;
 }

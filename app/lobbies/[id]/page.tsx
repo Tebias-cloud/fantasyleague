@@ -9,6 +9,8 @@ import { getAuthUser } from '@/lib/auth';
 import { getLatestDDragonVersion } from '@/lib/ddragon';
 import { getDemoLobbyById } from '@/lib/demo-data';
 import { getDemoModeInfo, hasConfiguredSupabase } from '@/lib/demo-mode';
+import { DEFAULT_RIOT_PLATFORM, normalizePlatform } from '@/lib/riot-regions';
+import type { LobbySettings } from '@/types/database.types';
 
 export const dynamic = 'force-dynamic';
 
@@ -26,6 +28,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
     name: string;
     end_date: string;
     created_by: string | null;
+    settings?: LobbySettings | null;
   } | null = null;
   let isDemoLobby = false;
 
@@ -67,6 +70,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
   ]);
 
   const isOwner = Boolean(!isDemoLobby && user && lobby.created_by && user.id === lobby.created_by);
+  const defaultPlatform = normalizePlatform(lobby.settings?.defaultPlatform, DEFAULT_RIOT_PLATFORM);
 
   const endDate = new Date(lobby.end_date);
   const now = new Date();
@@ -131,6 +135,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
           initialPlayers={initialPlayers}
           initialRefreshStatus={initialRefreshStatus}
           ddragonVersion={ddragonVersion}
+          defaultPlatform={defaultPlatform}
         />
       </div>
     </main>

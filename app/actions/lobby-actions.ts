@@ -20,6 +20,12 @@ import {
   evaluateRefreshCooldown,
   type RefreshCooldownStatus,
 } from '@/lib/refresh-policy';
+import {
+  DEFAULT_RIOT_PLATFORM,
+  inferPlatformFromTag,
+  normalizePlatform,
+  type RiotPlatform,
+} from '@/lib/riot-regions';
 import type { LobbySettings } from '@/types/database.types';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
@@ -33,6 +39,7 @@ export async function createLobby(formData: {
   endDate: string;
   onlyUnranked: boolean;
   maxPlayers: number;
+  defaultPlatform?: string;
   players: string;
 }) {
   if (isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
@@ -54,8 +61,9 @@ export async function createLobby(formData: {
 
   const maxPlayers = clampMaxPlayers(Number(formData.maxPlayers) || 10);
   const onlyUnranked = Boolean(formData.onlyUnranked);
+  const defaultPlatform = normalizePlatform(formData.defaultPlatform, DEFAULT_RIOT_PLATFORM);
 
-  const parsedPlayers = parseAndValidateRiotIdList(formData.players, maxPlayers);
+  const parsedPlayers = parseAndValidateRiotIdList(formData.players, maxPlayers, defaultPlatform);
   if (!parsedPlayers.valid) {
     throw new Error(parsedPlayers.error);
   }
@@ -67,12 +75,12 @@ export async function createLobby(formData: {
 
   for (const item of parsedPlayers.players) {
     try {
-      const riotData = await getPlayerFullData(item.gameName, item.tagLine);
+      const riotData = await getPlayerFullData(item.gameName, item.tagLine, item.platform);
       resolvedPlayers.push(riotData);
     } catch (error: unknown) {
       const errMsg = error instanceof Error ? error.message : 'Error procesando jugador';
-      console.error(`Error pre-validating player ${item.raw}:`, errMsg);
-      notFoundPlayers.push(item.raw);
+      console.error(`Error pre-validating player ${item.raw} (${item.platform}):`, errMsg);
+      notFoundPlayers.push(`${item.raw} (${item.platform.toUpperCase()})`);
     }
   }
 
@@ -115,6 +123,7 @@ export async function createLobby(formData: {
         settings: {
           onlyUnranked,
           maxPlayers,
+          defaultPlatform,
           refreshCooldownMinutes: DEFAULT_FREE_COOLDOWN_MINUTES,
           lastRefreshedAt: nowIso,
         },
@@ -132,17 +141,29 @@ export async function createLobby(formData: {
 
   const lobbyId = lobbyData.id;
 
-  // 2. Persistir jugadores validados, baseline y primer snapshot
+  // 2. Persistir jugadores validados (con platform), baseline y primer snapshot
   for (const riotData of uniquePlayers) {
     try {
-      await supabaseAdmin
+      const { error: upsertWithPlatformError } = await supabaseAdmin
         .from('players')
         .upsert({
           puuid: riotData.puuid,
           game_name: riotData.game_name,
           tag_line: riotData.tag_line,
           profile_icon_id: riotData.profile_icon_id,
+          platform: riotData.platform,
         });
+
+      if (upsertWithPlatformError && upsertWithPlatformError.code === '42703') {
+        await supabaseAdmin
+          .from('players')
+          .upsert({
+            puuid: riotData.puuid,
+            game_name: riotData.game_name,
+            tag_line: riotData.tag_line,
+            profile_icon_id: riotData.profile_icon_id,
+          });
+      }
 
       await supabaseAdmin
         .from('lobby_players')
@@ -187,6 +208,7 @@ interface RawPlayer {
   game_name: string;
   tag_line: string;
   profile_icon_id: number | null;
+  platform?: string | null;
   player_snapshots: RawSnapshot[];
 }
 
@@ -303,6 +325,7 @@ export async function getLobbyPlayers(lobbyId: string) {
         game_name,
         tag_line,
         profile_icon_id,
+        platform,
         player_snapshots (
           tier,
           division,
@@ -350,6 +373,7 @@ export async function getLobbyPlayers(lobbyId: string) {
         puuid: '',
         game_name: 'Desconocido',
         tag_line: '',
+        platform: DEFAULT_RIOT_PLATFORM as RiotPlatform,
         profile_icon_id: null,
         start_absolute_lp: row.start_absolute_lp,
         current_absolute_lp: row.start_absolute_lp,
@@ -432,10 +456,15 @@ export async function getLobbyPlayers(lobbyId: string) {
       });
     }
 
+    const resolvedPlatform = player.platform
+      ? normalizePlatform(player.platform)
+      : inferPlatformFromTag(player.tag_line, DEFAULT_RIOT_PLATFORM);
+
     return {
       puuid: player.puuid,
       game_name: player.game_name,
       tag_line: player.tag_line,
+      platform: resolvedPlatform,
       profile_icon_id: player.profile_icon_id,
       start_absolute_lp: row.start_absolute_lp,
       current_absolute_lp: currentAbsoluteLp,

@@ -21,6 +21,11 @@ import {
   invalidatePlayerMatchCache,
   setCachedPlayerMatches,
 } from '@/lib/match-cache';
+import {
+  DEFAULT_RIOT_PLATFORM,
+  inferPlatformFromTag,
+  normalizePlatform,
+} from '@/lib/riot-regions';
 import { LobbySettings } from '@/types/database.types';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
@@ -30,7 +35,12 @@ const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 // Prevent concurrent refresh requests for the same lobby from bypassing cooldown checks.
 const inFlightLobbyRefreshes = new Set<string>();
 
-export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLine: string) {
+export async function addPlayerToLobby(
+  lobbyId: string,
+  gameName: string,
+  tagLine: string,
+  platform?: string | null,
+) {
   try {
     if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
       return { error: 'Las salas de demostración son de solo lectura.' };
@@ -78,15 +88,19 @@ export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLin
       }
     }
 
-    // 3. Fetch full player data from Riot Games API
-    const player = await getPlayerFullData(trimmedGameName, trimmedTagLine);
+    // 3. Resolve explicit platform (player choice -> lobby default -> la2) and fetch from Riot Games API
+    const resolvedPlatform = normalizePlatform(
+      platform ?? settings.defaultPlatform,
+      DEFAULT_RIOT_PLATFORM,
+    );
+    const player = await getPlayerFullData(trimmedGameName, trimmedTagLine, resolvedPlatform);
 
     // 4. Validate onlyUnranked setting if configured
     if (settings.onlyUnranked && player.tier !== 'UNRANKED') {
       return { error: 'Esta sala está configurada para aceptar únicamente jugadores Unranked.' };
     }
 
-    // 5. Upsert en public.players
+    // 5. Upsert en public.players (persisting platform, with 42703 legacy fallback)
     const { error: playersError } = await supabaseAdmin
       .from('players')
       .upsert([{
@@ -94,9 +108,24 @@ export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLin
         game_name: player.game_name,
         tag_line: player.tag_line,
         profile_icon_id: player.profile_icon_id,
+        platform: player.platform,
       }]);
 
-    if (playersError) throw playersError;
+    if (playersError) {
+      if (playersError.code === '42703') {
+        const { error: legacyPlayersError } = await supabaseAdmin
+          .from('players')
+          .upsert([{
+            puuid: player.puuid,
+            game_name: player.game_name,
+            tag_line: player.tag_line,
+            profile_icon_id: player.profile_icon_id,
+          }]);
+        if (legacyPlayersError) throw legacyPlayersError;
+      } else {
+        throw playersError;
+      }
+    }
 
     // 6. Insert en public.lobby_players
     const { error: lobbyPlayersError } = await supabaseAdmin
@@ -153,9 +182,11 @@ interface LobbyPlayerWithProfile {
   players: {
     game_name: string;
     tag_line: string;
+    platform?: string | null;
   } | {
     game_name: string;
     tag_line: string;
+    platform?: string | null;
   }[] | null;
 }
 
@@ -213,14 +244,25 @@ export async function refreshLobbyPlayers(lobbyId: string): Promise<RefreshLobby
       return { error: 'Ya hay una actualización en curso para esta sala. Espera unos segundos.' };
     }
 
-    const { data: lobbyPlayers, error: fetchError } = await supabaseAdmin
+    let typedLobbyPlayers: LobbyPlayerWithProfile[] = [];
+    const { data: lobbyPlayersWithPlatform, error: fetchError } = await supabaseAdmin
       .from('lobby_players')
-      .select('player_puuid, players(game_name, tag_line)')
+      .select('player_puuid, players(game_name, tag_line, platform)')
       .eq('lobby_id', lobbyId);
 
-    if (fetchError || !lobbyPlayers) throw fetchError;
+    if (fetchError && fetchError.code === '42703') {
+      const { data: legacyLobbyPlayers, error: legacyFetchError } = await supabaseAdmin
+        .from('lobby_players')
+        .select('player_puuid, players(game_name, tag_line)')
+        .eq('lobby_id', lobbyId);
+      if (legacyFetchError || !legacyLobbyPlayers) throw legacyFetchError;
+      typedLobbyPlayers = legacyLobbyPlayers as unknown as LobbyPlayerWithProfile[];
+    } else if (fetchError || !lobbyPlayersWithPlatform) {
+      throw fetchError;
+    } else {
+      typedLobbyPlayers = lobbyPlayersWithPlatform as unknown as LobbyPlayerWithProfile[];
+    }
 
-    const typedLobbyPlayers = lobbyPlayers as unknown as LobbyPlayerWithProfile[];
     const puuids = typedLobbyPlayers.map((lp) => lp.player_puuid).filter(Boolean);
 
     // Resolve persisted last refresh timestamp (settings JSONB, falling back to newest snapshot)
@@ -265,7 +307,13 @@ export async function refreshLobbyPlayers(lobbyId: string): Promise<RefreshLobby
       if (!p) continue;
 
       try {
-        const data = await getPlayerFullData(p.game_name, p.tag_line);
+        const playerPlatform = p.platform
+          ? normalizePlatform(p.platform)
+          : existingSettings.defaultPlatform
+            ? normalizePlatform(existingSettings.defaultPlatform)
+            : inferPlatformFromTag(p.tag_line, DEFAULT_RIOT_PLATFORM);
+
+        const data = await getPlayerFullData(p.game_name, p.tag_line, playerPlatform);
         
         // Actualizar el perfil (por si cambió el ícono o el nombre de invocador)
         await supabaseAdmin
@@ -354,14 +402,28 @@ export async function getPlayerMatchesAction(puuid: string): Promise<PlayerMatch
       return cached;
     }
 
-    const { data: player } = await supabaseAdmin
+    let tagLine = 'LAS';
+    let platform: string | null = null;
+
+    const { data: playerWithPlatform, error: playerErr } = await supabaseAdmin
       .from('players')
-      .select('tag_line')
+      .select('tag_line, platform')
       .eq('puuid', puuid)
       .single();
 
-    const tagLine = player?.tag_line || 'LAS';
-    const result = await getPlayerRecentMatchesWithMeta(puuid, tagLine);
+    if (playerErr && playerErr.code === '42703') {
+      const { data: legacyPlayer } = await supabaseAdmin
+        .from('players')
+        .select('tag_line')
+        .eq('puuid', puuid)
+        .single();
+      tagLine = legacyPlayer?.tag_line || 'LAS';
+    } else if (playerWithPlatform) {
+      tagLine = playerWithPlatform.tag_line || 'LAS';
+      platform = playerWithPlatform.platform ?? null;
+    }
+
+    const result = await getPlayerRecentMatchesWithMeta(puuid, tagLine, platform);
 
     if (result.matches.length > 0) {
       setCachedPlayerMatches(puuid, result);

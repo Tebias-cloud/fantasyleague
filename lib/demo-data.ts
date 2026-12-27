@@ -6,6 +6,12 @@ import {
   type SimulatedHistoryPoint,
 } from '@/lib/agent-simulator';
 import type { LeagueInfo, MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
+import {
+  DEFAULT_RIOT_PLATFORM,
+  inferPlatformFromTag,
+  normalizePlatform,
+  type RiotPlatform,
+} from '@/lib/riot-regions';
 
 export const DEMO_SHOWCASE_LOBBY_ID = 'demo-soloq-challenge';
 export const DEMO_LAS_LOBBY_ID = 'demo-las-tryhards';
@@ -21,6 +27,7 @@ export interface DemoLobbyRecord {
   settings: {
     onlyUnranked: boolean;
     maxPlayers: number;
+    defaultPlatform: RiotPlatform;
     refreshCooldownMinutes: number;
     lastRefreshedAt: string;
   };
@@ -30,6 +37,7 @@ export interface DemoLeaderboardPlayer {
   puuid: string;
   game_name: string;
   tag_line: string;
+  platform: RiotPlatform;
   profile_icon_id: number;
   start_absolute_lp: number;
   current_absolute_lp: number;
@@ -48,6 +56,7 @@ interface DemoPlayerSeed {
   puuid: string;
   game_name: string;
   tag_line: string;
+  platform: RiotPlatform;
   profile_icon_id: number;
   start_absolute_lp: number;
   trend: 'climbing' | 'streak' | 'tilted' | 'steady';
@@ -63,6 +72,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-kestrel-las',
     game_name: 'KestrelMid',
     tag_line: 'LAS',
+    platform: 'la2',
     profile_icon_id: 29,
     start_absolute_lp: 3720,
     trend: 'streak',
@@ -75,6 +85,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-valkyrie-na1',
     game_name: 'ValkyrieADC',
     tag_line: 'NA1',
+    platform: 'na1',
     profile_icon_id: 23,
     start_absolute_lp: 3310,
     trend: 'climbing',
@@ -87,6 +98,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-shadowstep-kr',
     game_name: 'ShadowStep',
     tag_line: 'KR1',
+    platform: 'kr',
     profile_icon_id: 19,
     start_absolute_lp: 2960,
     trend: 'streak',
@@ -99,6 +111,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-ironwall-euw',
     game_name: 'IronWallTop',
     tag_line: 'EUW',
+    platform: 'euw1',
     profile_icon_id: 11,
     start_absolute_lp: 2610,
     trend: 'steady',
@@ -111,6 +124,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-lumina-las',
     game_name: 'LuminaSupp',
     tag_line: 'LAS',
+    platform: 'la2',
     profile_icon_id: 10,
     start_absolute_lp: 2210,
     trend: 'climbing',
@@ -124,6 +138,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-zedology-na1',
     game_name: 'Zedology',
     tag_line: 'NA1',
+    platform: 'na1',
     profile_icon_id: 7,
     start_absolute_lp: 2140,
     trend: 'tilted',
@@ -136,6 +151,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-riftpulse-br1',
     game_name: 'RiftPulse',
     tag_line: 'BR1',
+    platform: 'br1',
     profile_icon_id: 6,
     start_absolute_lp: 1740,
     trend: 'climbing',
@@ -149,6 +165,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-frostbite-euw',
     game_name: 'FrostbiteJG',
     tag_line: 'EUW',
+    platform: 'euw1',
     profile_icon_id: 28,
     start_absolute_lp: 1320,
     trend: 'tilted',
@@ -164,6 +181,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-patagonia-las',
     game_name: 'PatagoniaCarry',
     tag_line: 'LAS',
+    platform: 'la2',
     profile_icon_id: 29,
     start_absolute_lp: 2080,
     trend: 'streak',
@@ -176,6 +194,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-cordillera-las',
     game_name: 'CordilleraTop',
     tag_line: 'LAS',
+    platform: 'la2',
     profile_icon_id: 11,
     start_absolute_lp: 1840,
     trend: 'climbing',
@@ -188,6 +207,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-matecito-las',
     game_name: 'MatecitoBot',
     tag_line: 'LAS',
+    platform: 'la2',
     profile_icon_id: 23,
     start_absolute_lp: 1520,
     trend: 'steady',
@@ -200,6 +220,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-surwind-las',
     game_name: 'SurWindSupp',
     tag_line: 'LAS',
+    platform: 'la2',
     profile_icon_id: 10,
     start_absolute_lp: 1360,
     trend: 'climbing',
@@ -212,6 +233,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     puuid: 'demo-puuid-tiltedbaron-las',
     game_name: 'TiltedBaron',
     tag_line: 'LAS',
+    platform: 'la2',
     profile_icon_id: 7,
     start_absolute_lp: 1120,
     trend: 'tilted',
@@ -304,6 +326,7 @@ function buildDemoPlayer(seedConfig: DemoPlayerSeed, allSlots: DateSlot[]): Demo
     puuid: seedConfig.puuid,
     game_name: seedConfig.game_name,
     tag_line: seedConfig.tag_line,
+    platform: seedConfig.platform,
     profile_icon_id: seedConfig.profile_icon_id,
     start_absolute_lp: seedConfig.start_absolute_lp,
     current_absolute_lp: sim.currentAbsoluteLp,
@@ -340,6 +363,7 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       settings: {
         onlyUnranked: false,
         maxPlayers: 10,
+        defaultPlatform: 'la2',
         refreshCooldownMinutes: 180,
         lastRefreshedAt: new Date(now - 14 * minuteMs).toISOString(),
       },
@@ -355,6 +379,7 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       settings: {
         onlyUnranked: false,
         maxPlayers: 10,
+        defaultPlatform: 'la2',
         refreshCooldownMinutes: 180,
         lastRefreshedAt: new Date(now - 22 * minuteMs).toISOString(),
       },
@@ -388,7 +413,11 @@ function findDemoPlayerSeedByRiotId(gameName: string, tagLine: string): DemoPlay
  * Generates deterministic LeagueInfo for fallback when RIOT_API_KEY is missing,
  * expired (401/403), or NEXT_PUBLIC_DEMO_MODE=true.
  */
-export function getDemoPlayerFullData(gameName: string, tagLine: string): LeagueInfo {
+export function getDemoPlayerFullData(
+  gameName: string,
+  tagLine: string,
+  explicitPlatform?: string | null,
+): LeagueInfo {
   const cleanName = gameName.trim();
   const cleanTag = tagLine.trim().replace(/^#/, '').toUpperCase();
   const preset = findDemoPlayerSeedByRiotId(cleanName, cleanTag);
@@ -399,6 +428,7 @@ export function getDemoPlayerFullData(gameName: string, tagLine: string): League
       game_name: player.game_name,
       tag_line: player.tag_line,
       puuid: player.puuid,
+      platform: explicitPlatform ? normalizePlatform(explicitPlatform) : player.platform,
       tier: player.tier,
       division: player.division,
       lp: player.lp,
@@ -410,7 +440,10 @@ export function getDemoPlayerFullData(gameName: string, tagLine: string): League
     };
   }
 
-  const seed = hashString(`${cleanName.toLowerCase()}#${cleanTag.toLowerCase()}`);
+  const resolvedPlatform = explicitPlatform
+    ? normalizePlatform(explicitPlatform)
+    : inferPlatformFromTag(cleanTag, DEFAULT_RIOT_PLATFORM);
+  const seed = hashString(`${cleanName.toLowerCase()}#${cleanTag.toLowerCase()}@${resolvedPlatform}`);
   const rand = createSeededRandom(seed);
   const absLp = 1200 + Math.floor(rand() * 1900); // Gold IV to Master 300 LP
   const rank = getTierFromAbsoluteLP(absLp);
@@ -424,6 +457,7 @@ export function getDemoPlayerFullData(gameName: string, tagLine: string): League
     game_name: cleanName,
     tag_line: cleanTag,
     puuid: `demo-puuid-${seed.toString(16)}`,
+    platform: resolvedPlatform,
     tier: rank.tier,
     division: rank.division,
     lp: rank.lp,

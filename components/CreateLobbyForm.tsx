@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronRight, ArrowLeft, Trophy, Calendar, Settings, Gamepad2, Loader2 } from 'lucide-react';
+import { ChevronRight, ArrowLeft, Trophy, Calendar, Settings, Gamepad2, Globe, Loader2 } from 'lucide-react';
 import { createLobby } from '@/app/actions/lobby-actions';
 import {
   MAX_LOBBY_DURATION_DAYS,
@@ -12,6 +12,11 @@ import {
   parseAndValidateRiotIdList,
   validateLobbyDuration,
 } from '@/lib/lobby-validation';
+import {
+  DEFAULT_RIOT_PLATFORM,
+  RIOT_PLATFORMS,
+  type RiotPlatform,
+} from '@/lib/riot-regions';
 
 export default function CreateLobbyForm() {
   const router = useRouter();
@@ -24,6 +29,7 @@ export default function CreateLobbyForm() {
     endDate: '',
     onlyUnranked: false,
     maxPlayers: 10,
+    defaultPlatform: DEFAULT_RIOT_PLATFORM as RiotPlatform,
     players: '',
   });
 
@@ -68,7 +74,11 @@ export default function CreateLobbyForm() {
       return;
     }
 
-    const playersCheck = parseAndValidateRiotIdList(formData.players, formData.maxPlayers);
+    const playersCheck = parseAndValidateRiotIdList(
+      formData.players,
+      formData.maxPlayers,
+      formData.defaultPlatform,
+    );
     if (!playersCheck.valid) {
       setError(playersCheck.error);
       return;
@@ -202,6 +212,32 @@ export default function CreateLobbyForm() {
             </label>
 
             <div>
+              <label
+                htmlFor="lobby-default-platform"
+                className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2"
+              >
+                Servidor por defecto de la sala
+              </label>
+              <div className="relative">
+                <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                <select
+                  id="lobby-default-platform"
+                  value={formData.defaultPlatform}
+                  onChange={(e) =>
+                    setFormData({ ...formData, defaultPlatform: e.target.value as RiotPlatform })
+                  }
+                  className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 pl-10 pr-4 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors cursor-pointer"
+                >
+                  {RIOT_PLATFORMS.map((region) => (
+                    <option key={region.platform} value={region.platform} className="bg-[#10141D]">
+                      {region.label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            <div>
               <label className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
                 <span>Riot IDs de Jugadores</span>
                 <span
@@ -217,10 +253,13 @@ export default function CreateLobbyForm() {
                 rows={4}
                 value={formData.players}
                 onChange={e => setFormData({ ...formData, players: e.target.value })}
-                placeholder={'JugadorEjemplo#LAS\nOtroJugador#NA1'}
+                placeholder={'JugadorEjemplo#LAS\nOtroJugador#1234 @NA1'}
                 className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 px-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors resize-none"
               />
-              <p className="text-xs text-slate-500 mt-1.5">Un Riot ID por línea en formato Nombre#TAG.</p>
+              <p className="text-xs text-slate-500 mt-1.5">
+                Un Riot ID por línea (Nombre#TAG). Opcional: añade <span className="text-slate-400">@EUW</span>,{' '}
+                <span className="text-slate-400">@NA1</span> o <span className="text-slate-400">@KR</span> para mezclar servidores.
+              </p>
             </div>
 
             <div>
