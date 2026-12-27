@@ -6,9 +6,11 @@ import { requireAuth } from '@/lib/auth';
 import {
   getDemoLobbies,
   getDemoLobbyById,
+  getDemoLobbyDirectory,
   getDemoLobbyPlayers,
   isDemoLobbyId,
 } from '@/lib/demo-data';
+import type { LobbyDirectoryItem } from '@/lib/lobby-directory';
 import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
 import {
   clampMaxPlayers,
@@ -37,13 +39,12 @@ export async function createLobby(formData: {
   name: string;
   startDate: string;
   endDate: string;
-  onlyUnranked: boolean;
   maxPlayers: number;
   defaultPlatform?: string;
   players: string;
 }) {
   if (isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
-    throw new Error('La creación de salas está deshabilitada en Modo Demostración. Puedes explorar las salas públicas disponibles.');
+    throw new Error('La creación de salas requiere una conexión activa a la base de datos y Riot API.');
   }
 
   // Gate: only authenticated users can create lobbies.
@@ -60,7 +61,6 @@ export async function createLobby(formData: {
   }
 
   const maxPlayers = clampMaxPlayers(Number(formData.maxPlayers) || 10);
-  const onlyUnranked = Boolean(formData.onlyUnranked);
   const defaultPlatform = normalizePlatform(formData.defaultPlatform, DEFAULT_RIOT_PLATFORM);
 
   const parsedPlayers = parseAndValidateRiotIdList(formData.players, maxPlayers, defaultPlatform);
@@ -68,8 +68,7 @@ export async function createLobby(formData: {
     throw new Error(parsedPlayers.error);
   }
 
-  // Pre-validate all players via Riot API BEFORE inserting the lobby to avoid orphaned lobbies
-  // and to enforce onlyUnranked strictly with clear player feedback.
+  // Pre-validate all players via Riot API BEFORE inserting the lobby to avoid orphaned lobbies.
   const resolvedPlayers: LeagueInfo[] = [];
   const notFoundPlayers: string[] = [];
 
@@ -88,18 +87,6 @@ export async function createLobby(formData: {
     throw new Error(
       `No se pudo encontrar a los invocadores ingresados (${notFoundPlayers.slice(0, 3).join(', ')}). Verifica el formato Nombre#TAG.`,
     );
-  }
-
-  if (onlyUnranked) {
-    const rankedViolators = resolvedPlayers.filter((p) => p.tier.toUpperCase() !== 'UNRANKED');
-    if (rankedViolators.length > 0) {
-      const list = rankedViolators
-        .map((p) => `${p.game_name}#${p.tag_line} (${p.tier}${p.division ? ` ${p.division}` : ''})`)
-        .join(', ');
-      throw new Error(
-        `No se puede crear la sala: la regla "Solo cuentas Unranked" está activa y los siguientes invocadores ya tienen rango: ${list}.`,
-      );
-    }
   }
 
   // Deduplicate by resolved PUUID just in case two Riot IDs mapped to the same account
@@ -121,7 +108,6 @@ export async function createLobby(formData: {
         start_date: durationCheck.startDate.toISOString(),
         end_date: durationCheck.endDate.toISOString(),
         settings: {
-          onlyUnranked,
           maxPlayers,
           defaultPlatform,
           refreshCooldownMinutes: DEFAULT_FREE_COOLDOWN_MINUTES,
@@ -526,6 +512,211 @@ export async function getAllLobbies() {
   }
 
   return data;
+}
+
+interface RawDirectoryLobby {
+  id: string;
+  name: string;
+  start_date: string;
+  end_date: string;
+  active: boolean;
+  views_count?: number | null;
+}
+
+interface RawDirectoryLobbyPlayer {
+  lobby_id: string;
+  start_absolute_lp: number;
+  player:
+    | {
+        game_name: string;
+        tag_line: string;
+        platform?: string | null;
+        player_snapshots?: Array<{
+          tier: string;
+          division: string;
+          lp: number;
+          created_at: string;
+        }>;
+      }
+    | Array<{
+        game_name: string;
+        tag_line: string;
+        platform?: string | null;
+        player_snapshots?: Array<{
+          tier: string;
+          division: string;
+          lp: number;
+          created_at: string;
+        }>;
+      }>
+    | null;
+}
+
+/**
+ * Enriched lobby directory read strictly from Supabase cache (or built-in public datasets).
+ * Never calls Riot API. Includes views_count, player count, current leader, platforms, and
+ * participant Riot IDs for instant search & sorting.
+ */
+export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirectoryItem[]> {
+  if (isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+    return getDemoLobbyDirectory().slice(0, limit);
+  }
+
+  let lobbies: RawDirectoryLobby[] = [];
+
+  const { data: withViews, error: viewsError } = await supabaseAdmin
+    .from('lobbies')
+    .select('id, name, start_date, end_date, active, views_count')
+    .order('views_count', { ascending: false })
+    .order('start_date', { ascending: false })
+    .limit(limit);
+
+  if (viewsError && viewsError.code === '42703') {
+    const { data: legacyLobbies, error: legacyError } = await supabaseAdmin
+      .from('lobbies')
+      .select('id, name, start_date, end_date, active')
+      .order('start_date', { ascending: false })
+      .limit(limit);
+
+    if (legacyError || !legacyLobbies || legacyLobbies.length === 0) {
+      return getDemoLobbyDirectory().slice(0, limit);
+    }
+    lobbies = legacyLobbies as RawDirectoryLobby[];
+  } else if (viewsError || !withViews || withViews.length === 0) {
+    if (viewsError) {
+      console.error('Error fetching lobby directory:', viewsError);
+    }
+    return getDemoLobbyDirectory().slice(0, limit);
+  } else {
+    lobbies = withViews as RawDirectoryLobby[];
+  }
+
+  const lobbyIds = lobbies.map((l) => l.id);
+  let lpRows: RawDirectoryLobbyPlayer[] = [];
+
+  const selectWithPlatform = `
+    lobby_id,
+    start_absolute_lp,
+    player:players (
+      game_name,
+      tag_line,
+      platform,
+      player_snapshots (
+        tier,
+        division,
+        lp,
+        created_at
+      )
+    )
+  `;
+
+  const selectLegacy = `
+    lobby_id,
+    start_absolute_lp,
+    player:players (
+      game_name,
+      tag_line,
+      player_snapshots (
+        tier,
+        division,
+        lp,
+        created_at
+      )
+    )
+  `;
+
+  const { data: rowsData, error: rowsError } = await supabaseAdmin
+    .from('lobby_players')
+    .select(selectWithPlatform)
+    .in('lobby_id', lobbyIds);
+
+  if (rowsError && rowsError.code === '42703') {
+    const { data: legacyRows } = await supabaseAdmin
+      .from('lobby_players')
+      .select(selectLegacy)
+      .in('lobby_id', lobbyIds);
+    lpRows = (legacyRows ?? []) as unknown as RawDirectoryLobbyPlayer[];
+  } else if (rowsData) {
+    lpRows = rowsData as unknown as RawDirectoryLobbyPlayer[];
+  }
+
+  const grouped = new Map<string, RawDirectoryLobbyPlayer[]>();
+  for (const row of lpRows) {
+    const list = grouped.get(row.lobby_id) ?? [];
+    list.push(row);
+    grouped.set(row.lobby_id, list);
+  }
+
+  return lobbies.map((lobby) => {
+    const rows = grouped.get(lobby.id) ?? [];
+    const participantNames: string[] = [];
+    const platformSet = new Set<RiotPlatform>();
+
+    let bestLeader: {
+      game_name: string;
+      tag_line: string;
+      tier: string;
+      division: string;
+      lp: number;
+      delta: number;
+      absLp: number;
+    } | null = null;
+
+    for (const row of rows) {
+      const player = Array.isArray(row.player) ? row.player[0] : row.player;
+      if (!player) continue;
+
+      participantNames.push(`${player.game_name}#${player.tag_line}`);
+      const resolvedPlatform = player.platform
+        ? normalizePlatform(player.platform)
+        : inferPlatformFromTag(player.tag_line, DEFAULT_RIOT_PLATFORM);
+      platformSet.add(resolvedPlatform);
+
+      const snapshots = (player.player_snapshots ?? [])
+        .slice()
+        .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
+      const latest = snapshots[0];
+      const tier = latest?.tier || 'UNRANKED';
+      const division = latest?.division || '';
+      const lp = latest?.lp || 0;
+      const absLp = calculateAbsoluteLP(tier, division, lp);
+      const delta = absLp - (row.start_absolute_lp ?? 0);
+
+      if (!bestLeader || absLp > bestLeader.absLp) {
+        bestLeader = {
+          game_name: player.game_name,
+          tag_line: player.tag_line,
+          tier,
+          division,
+          lp,
+          delta,
+          absLp,
+        };
+      }
+    }
+
+    return {
+      id: lobby.id,
+      name: lobby.name,
+      start_date: lobby.start_date,
+      end_date: lobby.end_date,
+      active: lobby.active,
+      views_count: typeof lobby.views_count === 'number' ? lobby.views_count : 0,
+      player_count: rows.length,
+      leader: bestLeader
+        ? {
+            game_name: bestLeader.game_name,
+            tag_line: bestLeader.tag_line,
+            tier: bestLeader.tier,
+            division: bestLeader.division,
+            lp: bestLeader.lp,
+            delta: bestLeader.delta,
+          }
+        : null,
+      platforms: Array.from(platformSet),
+      participant_names: participantNames,
+    };
+  });
 }
 
 export async function updateLobby(id: string, data: { name?: string; end_date?: string }) {

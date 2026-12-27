@@ -2,7 +2,6 @@ import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
-import DemoBanner from "@/components/DemoBanner";
 import Footer from "@/components/Footer";
 
 const inter = Inter({ subsets: ["latin"] });
@@ -20,7 +19,6 @@ export default function RootLayout({
   return (
     <html lang="es" className="dark">
       <body className={`${inter.className} bg-[#090B10] text-slate-100 antialiased min-h-screen flex flex-col`}>
-        <DemoBanner />
         <Navbar />
         <div className="flex-1 flex flex-col">
           {children}

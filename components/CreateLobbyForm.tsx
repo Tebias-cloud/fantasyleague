@@ -2,13 +2,20 @@
 
 import { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { ChevronRight, ArrowLeft, Trophy, Calendar, Settings, Gamepad2, Globe, Loader2 } from 'lucide-react';
+import {
+  Calendar,
+  Gamepad2,
+  Globe,
+  Loader2,
+  Plus,
+  Users,
+  X,
+} from 'lucide-react';
 import { createLobby } from '@/app/actions/lobby-actions';
 import {
   MAX_LOBBY_DURATION_DAYS,
   MAX_LOBBY_PLAYERS,
   MIN_LOBBY_DURATION_DAYS,
-  MIN_LOBBY_PLAYERS,
   parseAndValidateRiotIdList,
   validateLobbyDuration,
 } from '@/lib/lobby-validation';
@@ -18,76 +25,234 @@ import {
   type RiotPlatform,
 } from '@/lib/riot-regions';
 
+type DurationPreset = 7 | 14 | 30 | 'custom';
+
+interface DraftParticipant {
+  key: string;
+  gameName: string;
+  tagLine: string;
+  platform: RiotPlatform;
+}
+
+const DURATION_PRESETS: Array<{ value: DurationPreset; label: string }> = [
+  { value: 7, label: '7 días' },
+  { value: 14, label: '14 días' },
+  { value: 30, label: '30 días' },
+  { value: 'custom', label: 'Personalizado' },
+];
+
+const MAX_PLAYER_OPTIONS = [10, 20, 50] as const;
+
+function toLocalDateInputValue(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, '0');
+  const day = String(date.getDate()).padStart(2, '0');
+  return `${year}-${month}-${day}`;
+}
+
+function addDays(base: Date, days: number): Date {
+  const next = new Date(base);
+  next.setDate(next.getDate() + days);
+  return next;
+}
+
+function formatShortDateEs(isoDate: string): string {
+  if (!isoDate) return '';
+  const [y, m, d] = isoDate.split('-').map(Number);
+  if (!y || !m || !d) return isoDate;
+  return new Date(y, m - 1, d).toLocaleDateString('es-ES', {
+    day: 'numeric',
+    month: 'short',
+  });
+}
+
 export default function CreateLobbyForm() {
   const router = useRouter();
-  const [step, setStep] = useState(1);
+  const todayStr = useMemo(() => toLocalDateInputValue(new Date()), []);
+
+  const [name, setName] = useState('');
+  const [durationPreset, setDurationPreset] = useState<DurationPreset>(14);
+  const [customStartDate, setCustomStartDate] = useState(() => todayStr);
+  const [customEndDate, setCustomEndDate] = useState(() =>
+    toLocalDateInputValue(addDays(new Date(), 14)),
+  );
+  const [maxPlayers, setMaxPlayers] = useState<number>(10);
+
+  // Participant builder state
+  const [riotIdInput, setRiotIdInput] = useState('');
+  const [selectedPlatform, setSelectedPlatform] = useState<RiotPlatform>(DEFAULT_RIOT_PLATFORM);
+  const [participants, setParticipants] = useState<DraftParticipant[]>([]);
+
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [formData, setFormData] = useState({
-    name: '',
-    startDate: '',
-    endDate: '',
-    onlyUnranked: false,
-    maxPlayers: 10,
-    defaultPlatform: DEFAULT_RIOT_PLATFORM as RiotPlatform,
-    players: '',
-  });
 
-  const playerCount = useMemo(() => {
-    const lines = formData.players
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => line.length > 0);
-    return new Set(lines.map((l) => l.toLowerCase())).size;
-  }, [formData.players]);
+  const effectiveDates = useMemo(() => {
+    if (durationPreset === 'custom') {
+      return { startDate: customStartDate, endDate: customEndDate };
+    }
+    const start = new Date();
+    const end = addDays(start, durationPreset);
+    return {
+      startDate: toLocalDateInputValue(start),
+      endDate: toLocalDateInputValue(end),
+    };
+  }, [durationPreset, customStartDate, customEndDate]);
 
-  const nextStep = () => {
+  const appendRawLines = (rawText: string, defaultPlat: RiotPlatform): boolean => {
+    const trimmed = rawText.trim();
+    if (!trimmed) return false;
+
+    const parsed = parseAndValidateRiotIdList(trimmed, MAX_LOBBY_PLAYERS, defaultPlat);
+    if (!parsed.valid) {
+      setError(parsed.error);
+      return false;
+    }
+
+    const existingKeys = new Set(participants.map((p) => p.key));
+    const additions: DraftParticipant[] = [];
+    for (const item of parsed.players) {
+      if (!existingKeys.has(item.key)) {
+        existingKeys.add(item.key);
+        additions.push({
+          key: item.key,
+          gameName: item.gameName,
+          tagLine: item.tagLine,
+          platform: item.platform,
+        });
+      }
+    }
+
+    const combinedCount = participants.length + additions.length;
+    if (combinedCount > MAX_LOBBY_PLAYERS) {
+      setError(`El límite máximo permitido es de ${MAX_LOBBY_PLAYERS} jugadores.`);
+      return false;
+    }
+
+    if (combinedCount > maxPlayers) {
+      const nextCap = MAX_PLAYER_OPTIONS.find((cap) => cap >= combinedCount) ?? MAX_LOBBY_PLAYERS;
+      setMaxPlayers(nextCap);
+    }
+
+    setParticipants((prev) => [...prev, ...additions]);
     setError(null);
-    if (!formData.name.trim()) {
-      setError('El nombre de la sala es obligatorio.');
-      return;
-    }
-    if (!formData.startDate || !formData.endDate) {
-      setError('Debes indicar las fechas de inicio y fin.');
-      return;
-    }
-    const durationCheck = validateLobbyDuration(formData.startDate, formData.endDate);
-    if (!durationCheck.valid) {
-      setError(durationCheck.error);
-      return;
-    }
-    setStep(2);
+    return true;
   };
 
-  const prevStep = () => {
+  const handleAddSingleOrList = () => {
+    if (!riotIdInput.trim()) return;
+    const ok = appendRawLines(riotIdInput, selectedPlatform);
+    if (ok) {
+      setRiotIdInput('');
+    }
+  };
+
+  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      handleAddSingleOrList();
+    }
+  };
+
+  const handleInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    if (pasted && /[\r\n]/.test(pasted)) {
+      e.preventDefault();
+      const ok = appendRawLines(pasted, selectedPlatform);
+      if (ok) {
+        setRiotIdInput('');
+      }
+    }
+  };
+
+  const removeParticipant = (key: string) => {
+    setParticipants((prev) => prev.filter((p) => p.key !== key));
     setError(null);
-    setStep(1);
+  };
+
+  const updateParticipantPlatform = (key: string, nextPlatform: RiotPlatform) => {
+    setParticipants((prev) =>
+      prev.map((p) =>
+        p.key === key
+          ? {
+              ...p,
+              platform: nextPlatform,
+              key: `${p.gameName.toLowerCase()}#${p.tagLine.toLowerCase()}@${nextPlatform}`,
+            }
+          : p,
+      ),
+    );
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setError(null);
 
-    const durationCheck = validateLobbyDuration(formData.startDate, formData.endDate);
+    if (!name.trim()) {
+      setError('El nombre de la sala es obligatorio.');
+      return;
+    }
+
+    const durationCheck = validateLobbyDuration(
+      effectiveDates.startDate,
+      effectiveDates.endDate,
+    );
     if (!durationCheck.valid) {
       setError(durationCheck.error);
       return;
     }
 
-    const playersCheck = parseAndValidateRiotIdList(
-      formData.players,
-      formData.maxPlayers,
-      formData.defaultPlatform,
-    );
-    if (!playersCheck.valid) {
-      setError(playersCheck.error);
+    // Include any pending text typed in the Riot ID input seamlessly
+    const finalParticipants = [...participants];
+    if (riotIdInput.trim()) {
+      const parsedPending = parseAndValidateRiotIdList(
+        riotIdInput.trim(),
+        MAX_LOBBY_PLAYERS,
+        selectedPlatform,
+      );
+      if (!parsedPending.valid) {
+        setError(parsedPending.error);
+        return;
+      }
+      const existingKeys = new Set(finalParticipants.map((p) => p.key));
+      for (const item of parsedPending.players) {
+        if (!existingKeys.has(item.key)) {
+          existingKeys.add(item.key);
+          finalParticipants.push({
+            key: item.key,
+            gameName: item.gameName,
+            tagLine: item.tagLine,
+            platform: item.platform,
+          });
+        }
+      }
+    }
+
+    if (finalParticipants.length === 0) {
+      setError('Añade al menos un jugador (ej: Nombre#TAG).');
       return;
     }
+
+    const effectiveMax = Math.max(maxPlayers, finalParticipants.length);
+    if (finalParticipants.length > MAX_LOBBY_PLAYERS) {
+      setError(`El máximo permitido es de ${MAX_LOBBY_PLAYERS} jugadores.`);
+      return;
+    }
+
+    const serializedPlayers = finalParticipants
+      .map((p) => `${p.gameName}#${p.tagLine} @${p.platform}`)
+      .join('\n');
 
     setIsSubmitting(true);
 
     try {
-      const lobbyId = await createLobby(formData);
+      const lobbyId = await createLobby({
+        name: name.trim(),
+        startDate: effectiveDates.startDate,
+        endDate: effectiveDates.endDate,
+        maxPlayers: effectiveMax,
+        defaultPlatform: selectedPlatform,
+        players: serializedPlayers,
+      });
       router.push(`/lobbies/${lobbyId}`);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Hubo un error al crear la sala.';
@@ -95,214 +260,259 @@ export default function CreateLobbyForm() {
         router.push('/login');
         return;
       }
-      console.error('Error creating lobby:', message);
       setError(message);
       setIsSubmitting(false);
     }
   };
 
   return (
-    <div className="w-full max-w-xl mx-auto lg:ml-auto lg:mr-0 bg-[#10141D] border border-white/[0.08] rounded-2xl p-6 sm:p-8 shadow-[0_24px_64px_-28px_rgba(0,0,0,0.85)] transition-all duration-300">
-      <div className="flex items-center justify-between pb-6 mb-6 border-b border-white/[0.06]">
-        <h3 className="text-xl font-semibold text-white flex items-center gap-2.5">
-          {step === 1 ? (
-            <Trophy className="w-5 h-5 text-[#D4AF5A]" />
-          ) : (
-            <Settings className="w-5 h-5 text-[#D4AF5A]" />
-          )}
-          {step === 1 ? 'Configurar nueva sala' : 'Reglas y participantes'}
-        </h3>
-        <span className="text-[11px] font-semibold uppercase tracking-wider bg-white/[0.04] border border-white/[0.08] text-slate-400 px-3 py-1 rounded-full">
-          Paso {step} / 2
-        </span>
-      </div>
-
+    <form
+      onSubmit={handleSubmit}
+      className="w-full bg-[#10141D] border border-white/[0.08] rounded-2xl p-5 sm:p-7 shadow-[0_24px_64px_-28px_rgba(0,0,0,0.85)] space-y-6"
+    >
       {error && (
-        <div className="mb-5 p-3.5 bg-rose-950/40 border border-rose-500/25 rounded-xl text-rose-200 text-xs font-medium leading-relaxed">
+        <div className="p-3.5 bg-rose-500/[0.08] border border-rose-500/25 rounded-xl text-rose-200 text-xs font-medium leading-relaxed">
           {error}
         </div>
       )}
 
-      <form onSubmit={step === 2 ? handleSubmit : (e) => { e.preventDefault(); nextStep(); }}>
-        {step === 1 && (
-          <div className="space-y-5">
-            <div>
-              <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-                Nombre de la sala
-              </label>
-              <div className="relative">
-                <Gamepad2 className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                <input
-                  required
-                  type="text"
-                  value={formData.name}
-                  onChange={e => setFormData({ ...formData, name: e.target.value })}
-                  className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors"
-                  placeholder="Ej: SoloQ Split de Verano"
-                />
+      {/* 1. Nombre de la sala */}
+      <div className="space-y-2">
+        <label
+          htmlFor="lobby-name"
+          className="block text-xs font-medium text-slate-300"
+        >
+          Nombre de la sala
+        </label>
+        <div className="relative">
+          <Gamepad2 className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+          <input
+            id="lobby-name"
+            required
+            type="text"
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Ej: SoloQ Split de Verano"
+            className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/35 transition-colors"
+          />
+        </div>
+      </div>
+
+      {/* 2. Duración rápida (7d · 14d · 30d · Personalizado) */}
+      <div className="space-y-2.5">
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-xs font-medium text-slate-300">Duración</span>
+          {durationPreset !== 'custom' && (
+            <span className="text-xs text-slate-500 tabular-nums">
+              Hoy → {formatShortDateEs(effectiveDates.endDate)}
+            </span>
+          )}
+        </div>
+
+        <div
+          role="group"
+          aria-label="Duración de la sala"
+          className="grid grid-cols-2 sm:grid-cols-4 gap-2"
+        >
+          {DURATION_PRESETS.map((preset) => {
+            const active = durationPreset === preset.value;
+            return (
+              <button
+                key={String(preset.value)}
+                type="button"
+                onClick={() => {
+                  setDurationPreset(preset.value);
+                  setError(null);
+                }}
+                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                  active
+                    ? 'bg-[#C89B3C]/15 border-[#C89B3C]/45 text-[#D4AF5A]'
+                    : 'bg-[#0A0D13] border-white/[0.08] text-slate-400 hover:text-slate-200 hover:border-white/[0.15]'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {durationPreset === 'custom' && (
+          <div className="pt-1 space-y-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1.5">Inicio</label>
+                <div className="relative">
+                  <Calendar className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+                  <input
+                    required
+                    type="date"
+                    value={customStartDate}
+                    onChange={(e) => setCustomStartDate(e.target.value)}
+                    className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-9 pr-3 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 [&::-webkit-calendar-picker-indicator]:invert"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[11px] text-slate-400 mb-1.5">Fin</label>
+                <div className="relative">
+                  <Calendar className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+                  <input
+                    required
+                    type="date"
+                    value={customEndDate}
+                    onChange={(e) => setCustomEndDate(e.target.value)}
+                    className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-9 pr-3 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 [&::-webkit-calendar-picker-indicator]:invert"
+                  />
+                </div>
               </div>
             </div>
+            <p className="text-[11px] text-slate-500">
+              Entre {MIN_LOBBY_DURATION_DAYS} y {MAX_LOBBY_DURATION_DAYS} días.
+            </p>
+          </div>
+        )}
+      </div>
 
-            <div className="space-y-2">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div>
-                  <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-                    Inicio
-                  </label>
-                  <div className="relative">
-                    <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                    <input
-                      required
-                      type="date"
-                      value={formData.startDate}
-                      onChange={e => setFormData({ ...formData, startDate: e.target.value })}
-                      className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 pl-10 pr-3 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors [&::-webkit-calendar-picker-indicator]:invert"
-                    />
-                  </div>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-                    Fin
-                  </label>
-                  <div className="relative">
-                    <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                    <input
-                      required
-                      type="date"
-                      value={formData.endDate}
-                      onChange={e => setFormData({ ...formData, endDate: e.target.value })}
-                      className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 pl-10 pr-3 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors [&::-webkit-calendar-picker-indicator]:invert"
-                    />
-                  </div>
-                </div>
-              </div>
-              <p className="text-[11px] text-slate-500">
-                Duración permitida: entre {MIN_LOBBY_DURATION_DAYS} y {MAX_LOBBY_DURATION_DAYS} días.
-              </p>
+      {/* 3. Constructor de participantes (Input + Servidor + Añadir + Chips editables + Pegado multilínea) */}
+      <div className="space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <label htmlFor="participant-riot-id" className="text-xs font-medium text-slate-300">
+            Participantes
+          </label>
+          <span className="text-xs text-slate-400 tabular-nums">
+            <strong className="text-slate-200 font-semibold">{participants.length}</strong> /{' '}
+            {maxPlayers}
+          </span>
+        </div>
+
+        <div className="flex flex-col sm:flex-row gap-2">
+          <input
+            id="participant-riot-id"
+            type="text"
+            value={riotIdInput}
+            onChange={(e) => setRiotIdInput(e.target.value)}
+            onKeyDown={handleInputKeyDown}
+            onPaste={handleInputPaste}
+            placeholder="Nombre#TAG (o pega varias líneas)"
+            className="flex-1 bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 px-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/35 transition-colors"
+          />
+
+          <div className="flex gap-2">
+            <div className="relative flex-1 sm:w-36 sm:flex-none">
+              <Globe className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+              <select
+                aria-label="Servidor del jugador"
+                value={selectedPlatform}
+                onChange={(e) => setSelectedPlatform(e.target.value as RiotPlatform)}
+                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-8 pr-2.5 text-xs font-medium text-slate-200 focus:outline-none focus:border-[#C89B3C]/60 cursor-pointer"
+              >
+                {RIOT_PLATFORMS.map((region) => (
+                  <option key={region.platform} value={region.platform} className="bg-[#10141D]">
+                    {region.shortLabel}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <button
-              type="submit"
-              className="w-full mt-4 bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-semibold text-sm py-3.5 px-4 rounded-xl flex items-center justify-center gap-2 transition-colors"
+              type="button"
+              onClick={handleAddSingleOrList}
+              className="inline-flex items-center justify-center gap-1.5 bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.10] text-slate-100 text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors shrink-0 cursor-pointer"
             >
-              Continuar al draft
-              <ChevronRight className="w-4 h-4" />
+              <Plus className="w-3.5 h-3.5" />
+              Añadir
             </button>
           </div>
-        )}
+        </div>
 
-        {step === 2 && (
-          <div className="space-y-6">
-            <label className="flex items-center justify-between gap-4 p-4 bg-[#0A0D13] border border-white/[0.08] rounded-xl cursor-pointer hover:border-white/[0.14] transition-colors">
-              <div>
-                <p className="text-sm font-medium text-white">Solo cuentas Unranked</p>
-                <p className="text-xs text-slate-400 mt-0.5">
-                  Rechaza la creación si algún jugador ingresado ya posee rango SoloQ.
-                </p>
-              </div>
-              <div className="relative inline-flex items-center shrink-0">
-                <input
-                  type="checkbox"
-                  className="sr-only peer"
-                  checked={formData.onlyUnranked}
-                  onChange={e => setFormData({ ...formData, onlyUnranked: e.target.checked })}
-                />
-                <div className="w-11 h-6 bg-slate-800 peer-focus:outline-none rounded-full peer peer-checked:after:translate-x-full peer-checked:after:border-white after:content-[''] after:absolute after:top-[2px] after:left-[2px] after:bg-slate-200 after:rounded-full after:h-5 after:w-5 after:transition-all peer-checked:bg-[#C89B3C]"></div>
-              </div>
-            </label>
-
-            <div>
-              <label
-                htmlFor="lobby-default-platform"
-                className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2"
+        {/* Participant Chips */}
+        {participants.length > 0 ? (
+          <div className="flex flex-wrap gap-2 pt-1">
+            {participants.map((p) => (
+              <div
+                key={p.key}
+                className="inline-flex items-center gap-1.5 bg-[#0A0D13] border border-white/[0.09] rounded-lg pl-2.5 pr-1.5 py-1 text-xs"
               >
-                Servidor por defecto de la sala
-              </label>
-              <div className="relative">
-                <Globe className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 pointer-events-none" />
+                <span className="font-medium text-slate-100">
+                  {p.gameName}
+                  <span className="text-slate-500">#{p.tagLine}</span>
+                </span>
+
                 <select
-                  id="lobby-default-platform"
-                  value={formData.defaultPlatform}
+                  aria-label={`Servidor de ${p.gameName}#${p.tagLine}`}
+                  value={p.platform}
                   onChange={(e) =>
-                    setFormData({ ...formData, defaultPlatform: e.target.value as RiotPlatform })
+                    updateParticipantPlatform(p.key, e.target.value as RiotPlatform)
                   }
-                  className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 pl-10 pr-4 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors cursor-pointer"
+                  className="bg-white/[0.05] border border-white/[0.08] rounded px-1.5 py-0.5 text-[10px] font-semibold text-[#D4AF5A] outline-none cursor-pointer"
                 >
                   {RIOT_PLATFORMS.map((region) => (
                     <option key={region.platform} value={region.platform} className="bg-[#10141D]">
-                      {region.label}
+                      {region.code}
                     </option>
                   ))}
                 </select>
-              </div>
-            </div>
 
-            <div>
-              <label className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-                <span>Riot IDs de Jugadores</span>
-                <span
-                  className={`tabular-nums font-semibold ${
-                    playerCount > formData.maxPlayers ? 'text-rose-400' : 'text-slate-400'
-                  }`}
+                <button
+                  type="button"
+                  onClick={() => removeParticipant(p.key)}
+                  aria-label={`Quitar a ${p.gameName}#${p.tagLine}`}
+                  className="p-0.5 rounded text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
                 >
-                  {playerCount} / {formData.maxPlayers}
-                </span>
-              </label>
-              <textarea
-                required
-                rows={4}
-                value={formData.players}
-                onChange={e => setFormData({ ...formData, players: e.target.value })}
-                placeholder={'JugadorEjemplo#LAS\nOtroJugador#1234 @NA1'}
-                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 px-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors resize-none"
-              />
-              <p className="text-xs text-slate-500 mt-1.5">
-                Un Riot ID por línea (Nombre#TAG). Opcional: añade <span className="text-slate-400">@EUW</span>,{' '}
-                <span className="text-slate-400">@NA1</span> o <span className="text-slate-400">@KR</span> para mezclar servidores.
-              </p>
-            </div>
-
-            <div>
-              <label className="flex items-center justify-between text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
-                <span>Límite de jugadores</span>
-                <span className="text-sm font-semibold text-slate-200 tabular-nums">{formData.maxPlayers}</span>
-              </label>
-              <input
-                type="range"
-                min={MIN_LOBBY_PLAYERS}
-                max={MAX_LOBBY_PLAYERS}
-                value={formData.maxPlayers}
-                onChange={e => setFormData({ ...formData, maxPlayers: parseInt(e.target.value, 10) })}
-                className="w-full h-1.5 bg-slate-800 rounded-lg appearance-none cursor-pointer accent-[#C89B3C]"
-              />
-            </div>
-
-            <div className="flex gap-3 pt-2">
-              <button
-                type="button"
-                onClick={prevStep}
-                disabled={isSubmitting}
-                className="flex-1 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] disabled:opacity-50 text-slate-200 font-medium text-sm py-3 px-4 rounded-xl flex items-center justify-center gap-2 transition-colors"
-              >
-                <ArrowLeft className="w-4 h-4" /> Atrás
-              </button>
-              <button
-                type="submit"
-                disabled={isSubmitting}
-                className="flex-1 bg-[#C89B3C] hover:bg-[#D6AA4B] disabled:opacity-60 disabled:cursor-not-allowed text-[#090B10] font-semibold text-sm py-3 px-4 rounded-xl transition-colors flex items-center justify-center gap-2"
-              >
-                {isSubmitting ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" /> Creando...
-                  </>
-                ) : (
-                  'Crear sala'
-                )}
-              </button>
-            </div>
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            ))}
           </div>
+        ) : (
+          <p className="text-[11px] text-slate-500">
+            Cuentas Unranked y Ranked pueden competir juntas. Soporta pegado de varias líneas (ej.{' '}
+            <span className="text-slate-400">Nombre#TAG @EUW</span>).
+          </p>
         )}
-      </form>
-    </div>
+      </div>
+
+      {/* 4. Cupo máximo compacto + Submit */}
+      <div className="pt-4 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="flex items-center gap-2.5">
+          <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
+            <Users className="w-3.5 h-3.5 text-slate-500" />
+            Cupo máx.
+          </span>
+          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#0A0D13] border border-white/[0.08]">
+            {MAX_PLAYER_OPTIONS.map((cap) => (
+              <button
+                key={cap}
+                type="button"
+                disabled={cap < participants.length}
+                onClick={() => setMaxPlayers(cap)}
+                className={`px-2.5 py-1 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                  maxPlayers === cap
+                    ? 'bg-white/[0.10] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {cap}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <button
+          type="submit"
+          disabled={isSubmitting}
+          className="inline-flex items-center justify-center gap-2 bg-[#C89B3C] hover:bg-[#D6AA4B] disabled:opacity-60 disabled:cursor-not-allowed text-[#090B10] font-semibold text-sm py-2.5 px-6 rounded-xl transition-colors cursor-pointer"
+        >
+          {isSubmitting ? (
+            <>
+              <Loader2 className="w-4 h-4 animate-spin" />
+              Creando sala...
+            </>
+          ) : (
+            'Crear sala'
+          )}
+        </button>
+      </div>
+    </form>
   );
 }

@@ -1,14 +1,15 @@
 import LeaderboardTable from '@/components/LeaderboardTable';
+import LobbyViewTracker from '@/components/LobbyViewTracker';
 import { createClient } from '@supabase/supabase-js';
 import { notFound } from 'next/navigation';
-import { Calendar } from 'lucide-react';
+import { Calendar, Eye } from 'lucide-react';
 import LobbyAdminControls from '@/components/LobbyAdminControls';
-import { DemoBannerBar } from '@/components/DemoBannerBar';
 import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
 import { getAuthUser } from '@/lib/auth';
 import { getLatestDDragonVersion } from '@/lib/ddragon';
 import { getDemoLobbyById } from '@/lib/demo-data';
-import { getDemoModeInfo, hasConfiguredSupabase } from '@/lib/demo-mode';
+import { hasConfiguredSupabase } from '@/lib/demo-mode';
+import { formatCompactViews } from '@/lib/lobby-directory';
 import { DEFAULT_RIOT_PLATFORM, normalizePlatform } from '@/lib/riot-regions';
 import type { LobbySettings } from '@/types/database.types';
 
@@ -20,7 +21,6 @@ const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 export default async function LobbyPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const globalDemoInfo = getDemoModeInfo();
   const demoLobby = getDemoLobbyById(id);
 
   let lobby: {
@@ -28,6 +28,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
     name: string;
     end_date: string;
     created_by: string | null;
+    views_count?: number | null;
     settings?: LobbySettings | null;
   } | null = null;
   let isDemoLobby = false;
@@ -61,7 +62,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
     notFound();
   }
 
-  // Strictly read from Supabase cache (or demo dataset) — zero Riot API calls on page load/reload.
+  // Strictly read from Supabase cache (or built-in dataset) — zero Riot API calls on page load/reload.
   const [user, initialPlayers, initialRefreshStatus, ddragonVersion] = await Promise.all([
     isDemoLobby ? Promise.resolve(null) : getAuthUser(),
     getLobbyPlayers(id),
@@ -71,6 +72,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
 
   const isOwner = Boolean(!isDemoLobby && user && lobby.created_by && user.id === lobby.created_by);
   const defaultPlatform = normalizePlatform(lobby.settings?.defaultPlatform, DEFAULT_RIOT_PLATFORM);
+  const viewsCount = typeof lobby.views_count === 'number' ? lobby.views_count : 0;
 
   const endDate = new Date(lobby.end_date);
   const now = new Date();
@@ -78,45 +80,40 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
   const diffDays = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
 
   return (
-    <main className="min-h-screen bg-[#090B10] text-slate-100 relative overflow-x-clip py-10 sm:py-12 px-4 sm:px-6 lg:px-8">
+    <main className="min-h-screen bg-[#090B10] text-slate-100 relative overflow-x-clip py-8 sm:py-10 px-4 sm:px-6 lg:px-8">
+      <LobbyViewTracker lobbyId={id} />
+
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_70%_50%_at_50%_-10%,rgba(200,155,60,0.08),transparent_70%)]"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[360px] bg-[radial-gradient(ellipse_70%_50%_at_50%_-10%,rgba(200,155,60,0.08),transparent_70%)]"
       />
 
       <div className="relative z-10 max-w-5xl mx-auto space-y-8">
-        {isDemoLobby && !globalDemoInfo.isDemo && (
-          <DemoBannerBar reason="demo_lobby" showShowcaseLink={false} compact />
-        )}
-
         <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-white/[0.06]">
-          <div className="space-y-2.5 min-w-0">
-            <div className="flex items-center gap-2 flex-wrap">
-              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#D4AF5A]">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
-                Competencia SoloQ
-              </span>
-              {isDemoLobby && (
-                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#C89B3C]/10 border border-[#C89B3C]/25 text-[#D4AF5A]">
-                  Demo Pública
-                </span>
-              )}
-            </div>
-
-            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+          <div className="space-y-2 min-w-0">
+            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-white">
               {lobby.name}
             </h1>
 
-            <p className="inline-flex items-center gap-2 text-sm text-slate-400 tabular-nums">
-              <Calendar className="w-4 h-4 text-slate-500" />
-              {diffDays > 0 ? (
-                <>
-                  Termina en <span className="text-emerald-300 font-semibold">{diffDays} días</span>
-                </>
-              ) : (
-                <span className="text-rose-300 font-semibold">Torneo finalizado</span>
+            <div className="flex items-center gap-4 flex-wrap text-xs sm:text-sm text-slate-400 tabular-nums">
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar className="w-4 h-4 text-slate-500" />
+                {diffDays > 0 ? (
+                  <>
+                    Termina en <span className="text-emerald-300 font-semibold">{diffDays} días</span>
+                  </>
+                ) : (
+                  <span className="text-rose-300 font-semibold">Finalizada</span>
+                )}
+              </span>
+
+              {viewsCount > 0 && (
+                <span className="inline-flex items-center gap-1.5 text-slate-400">
+                  <Eye className="w-4 h-4 text-slate-500" />
+                  <span>{formatCompactViews(viewsCount)} visitas</span>
+                </span>
               )}
-            </p>
+            </div>
           </div>
 
           <LobbyAdminControls
@@ -130,8 +127,6 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
         <LeaderboardTable
           lobbyId={id}
           isOwner={isOwner}
-          isDemoLobby={isDemoLobby}
-          globalDemoActive={globalDemoInfo.isDemo}
           initialPlayers={initialPlayers}
           initialRefreshStatus={initialRefreshStatus}
           ddragonVersion={ddragonVersion}

@@ -95,12 +95,7 @@ export async function addPlayerToLobby(
     );
     const player = await getPlayerFullData(trimmedGameName, trimmedTagLine, resolvedPlatform);
 
-    // 4. Validate onlyUnranked setting if configured
-    if (settings.onlyUnranked && player.tier !== 'UNRANKED') {
-      return { error: 'Esta sala está configurada para aceptar únicamente jugadores Unranked.' };
-    }
-
-    // 5. Upsert en public.players (persisting platform, with 42703 legacy fallback)
+    // 4. Upsert en public.players (persisting platform, with 42703 legacy fallback)
     const { error: playersError } = await supabaseAdmin
       .from('players')
       .upsert([{

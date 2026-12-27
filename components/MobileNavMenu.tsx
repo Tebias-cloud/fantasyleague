@@ -2,7 +2,7 @@
 
 import { useState, useEffect } from 'react';
 import Link from 'next/link';
-import { Menu, X, Trophy, LogIn, LogOut, User, ArrowRight } from 'lucide-react';
+import { Menu, X, Trophy, LogIn, LogOut, User, ArrowRight, Plus } from 'lucide-react';
 import { signOut } from '@/app/actions/auth-actions';
 
 interface MobileNavMenuProps {
@@ -11,9 +11,7 @@ interface MobileNavMenuProps {
 
 const NAV_LINKS = [
   { href: '/', label: 'Inicio' },
-  { href: '/#how-it-works', label: 'Cómo funciona' },
-  { href: '/#create-lobby', label: 'Crear sala' },
-  { href: '/lobbies', label: 'Directorio de salas' },
+  { href: '/lobbies', label: 'Salas' },
 ];
 
 export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
@@ -84,7 +82,16 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
             </div>
 
             {/* Navigation Links */}
-            <nav aria-label="Navegación móvil" className="py-6 space-y-2 flex-1">
+            <nav aria-label="Navegación móvil" className="py-6 space-y-2.5 flex-1">
+              <Link
+                href="/lobbies/new"
+                onClick={() => setIsOpen(false)}
+                className="flex items-center justify-center gap-2 px-4 py-3.5 rounded-xl bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] text-sm font-semibold transition-colors"
+              >
+                <Plus className="w-4 h-4 stroke-[2.5]" />
+                Crear sala
+              </Link>
+
               {NAV_LINKS.map((item) => (
                 <Link
                   key={item.href}
@@ -138,7 +145,7 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                 <Link
                   href="/login"
                   onClick={() => setIsOpen(false)}
-                  className="w-full inline-flex items-center justify-center gap-2 bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-semibold text-sm py-3.5 px-4 rounded-xl transition-colors"
+                  className="w-full inline-flex items-center justify-center gap-2 bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.10] text-slate-100 font-semibold text-sm py-3.5 px-4 rounded-xl transition-colors"
                 >
                   <LogIn className="w-4 h-4" />
                   Iniciar sesión

@@ -12,9 +12,13 @@ import {
   normalizePlatform,
   type RiotPlatform,
 } from '@/lib/riot-regions';
+import { getDemoLobbyViewIncrement } from '@/lib/lobby-views';
+import type { LobbyDirectoryItem } from '@/lib/lobby-directory';
 
 export const DEMO_SHOWCASE_LOBBY_ID = 'demo-soloq-challenge';
 export const DEMO_LAS_LOBBY_ID = 'demo-las-tryhards';
+export const DEMO_STREAMERS_LOBBY_ID = 'demo-streamers-cup';
+export const DEMO_ROAD_TO_MASTER_ID = 'demo-road-to-master';
 
 export interface DemoLobbyRecord {
   id: string;
@@ -24,8 +28,8 @@ export interface DemoLobbyRecord {
   active: boolean;
   created_by: null;
   plan_tier: string;
+  views_count: number;
   settings: {
-    onlyUnranked: boolean;
     maxPlayers: number;
     defaultPlatform: RiotPlatform;
     refreshCooldownMinutes: number;
@@ -131,7 +135,6 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 5055,
     champions: ['Thresh', 'Nautilus', 'Lulu', 'Thresh', 'Lux'],
     role: 'SUPPORT',
-    // Joined 4 days after lobby start — demonstrates staggered join curve starting at 0
     joinDayOffset: 4,
   },
   {
@@ -158,7 +161,6 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 7077,
     champions: ['Lucian', 'Ezreal', 'Jinx', 'Caitlyn', 'Kaisa'],
     role: 'ADC',
-    // Joined 6 days after lobby start
     joinDayOffset: 6,
   },
   {
@@ -242,6 +244,234 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     role: 'JUNGLE',
     joinDayOffset: 0,
   },
+];
+
+const STREAMERS_CUP_PLAYERS: DemoPlayerSeed[] = [
+  {
+    puuid: 'demo-puuid-noctis-las',
+    game_name: 'NoctisLive',
+    tag_line: 'CL1',
+    platform: 'la2',
+    profile_icon_id: 29,
+    start_absolute_lp: 2980,
+    trend: 'streak',
+    seed: 1211,
+    champions: ['Sylas', 'Ahri', 'Orianna', 'Azir', 'Viktor'],
+    role: 'MID',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-kuro-br1',
+    game_name: 'KuroCarry',
+    tag_line: 'BR1',
+    platform: 'br1',
+    profile_icon_id: 23,
+    start_absolute_lp: 2860,
+    trend: 'climbing',
+    seed: 1222,
+    champions: ['Kaisa', 'Jinx', 'Lucian', 'Ezreal', 'Jhin'],
+    role: 'ADC',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-valen-las',
+    game_name: 'ValenJG',
+    tag_line: 'ARG',
+    platform: 'la2',
+    profile_icon_id: 19,
+    start_absolute_lp: 2740,
+    trend: 'climbing',
+    seed: 1233,
+    champions: ['Viego', 'LeeSin', 'Graves', 'Viego', 'LeeSin'],
+    role: 'JUNGLE',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-drako-las',
+    game_name: 'DrakoTop',
+    tag_line: 'LAS',
+    platform: 'la2',
+    profile_icon_id: 11,
+    start_absolute_lp: 2620,
+    trend: 'steady',
+    seed: 1244,
+    champions: ['Aatrox', 'Renekton', 'Gnar', 'Darius', 'Aatrox'],
+    role: 'TOP',
+    joinDayOffset: 2,
+  },
+  {
+    puuid: 'demo-puuid-mila-br1',
+    game_name: 'MilaSupp',
+    tag_line: 'BR2',
+    platform: 'br1',
+    profile_icon_id: 10,
+    start_absolute_lp: 2510,
+    trend: 'climbing',
+    seed: 1255,
+    champions: ['Thresh', 'Nautilus', 'Lulu', 'Lux', 'Thresh'],
+    role: 'SUPPORT',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-fede-las',
+    game_name: 'FedeMidGap',
+    tag_line: 'LAS',
+    platform: 'la2',
+    profile_icon_id: 7,
+    start_absolute_lp: 2490,
+    trend: 'tilted',
+    seed: 1266,
+    champions: ['Yasuo', 'Zed', 'Sylas', 'Ahri', 'Zed'],
+    role: 'MID',
+    joinDayOffset: 0,
+  },
+];
+
+const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
+  {
+    puuid: 'demo-puuid-kaori-euw',
+    game_name: 'KaoriMid',
+    tag_line: 'EUW',
+    platform: 'euw1',
+    profile_icon_id: 29,
+    start_absolute_lp: 2690,
+    trend: 'streak',
+    seed: 2301,
+    champions: ['Orianna', 'Azir', 'Ahri', 'Viktor', 'Sylas'],
+    role: 'MID',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-solstice-na1',
+    game_name: 'SolsticeADC',
+    tag_line: 'NA1',
+    platform: 'na1',
+    profile_icon_id: 23,
+    start_absolute_lp: 2620,
+    trend: 'climbing',
+    seed: 2302,
+    champions: ['Jinx', 'Caitlyn', 'Kaisa', 'Ezreal', 'Jhin'],
+    role: 'ADC',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-nordic-euw',
+    game_name: 'NordicBlade',
+    tag_line: 'EUW',
+    platform: 'euw1',
+    profile_icon_id: 11,
+    start_absolute_lp: 2580,
+    trend: 'climbing',
+    seed: 2303,
+    champions: ['Aatrox', 'Gnar', 'Renekton', 'Darius', 'Aatrox'],
+    role: 'TOP',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-kairo-na1',
+    game_name: 'KairoJungle',
+    tag_line: 'NA1',
+    platform: 'na1',
+    profile_icon_id: 19,
+    start_absolute_lp: 2540,
+    trend: 'steady',
+    seed: 2304,
+    champions: ['LeeSin', 'Viego', 'Graves', 'LeeSin', 'Graves'],
+    role: 'JUNGLE',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-lyra-euw',
+    game_name: 'LyraVision',
+    tag_line: 'EUW',
+    platform: 'euw1',
+    profile_icon_id: 10,
+    start_absolute_lp: 2490,
+    trend: 'climbing',
+    seed: 2305,
+    champions: ['Thresh', 'Lulu', 'Nautilus', 'Lux', 'Thresh'],
+    role: 'SUPPORT',
+    joinDayOffset: 3,
+  },
+  {
+    puuid: 'demo-puuid-vexon-na1',
+    game_name: 'VexonMid',
+    tag_line: 'NA1',
+    platform: 'na1',
+    profile_icon_id: 6,
+    start_absolute_lp: 2460,
+    trend: 'steady',
+    seed: 2306,
+    champions: ['Viktor', 'Orianna', 'Ahri', 'Sylas', 'Azir'],
+    role: 'MID',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-hector-euw',
+    game_name: 'HectorTop',
+    tag_line: 'EUW',
+    platform: 'euw1',
+    profile_icon_id: 28,
+    start_absolute_lp: 2420,
+    trend: 'climbing',
+    seed: 2307,
+    champions: ['Renekton', 'Aatrox', 'Darius', 'Gnar', 'Renekton'],
+    role: 'TOP',
+    joinDayOffset: 5,
+  },
+  {
+    puuid: 'demo-puuid-blossom-na1',
+    game_name: 'BlossomBot',
+    tag_line: 'NA1',
+    platform: 'na1',
+    profile_icon_id: 23,
+    start_absolute_lp: 2380,
+    trend: 'steady',
+    seed: 2308,
+    champions: ['Ezreal', 'Lucian', 'Jhin', 'Kaisa', 'Jinx'],
+    role: 'ADC',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-soren-euw',
+    game_name: 'SorenJG',
+    tag_line: 'EUW',
+    platform: 'euw1',
+    profile_icon_id: 19,
+    start_absolute_lp: 2340,
+    trend: 'tilted',
+    seed: 2309,
+    champions: ['Graves', 'Viego', 'LeeSin', 'Graves', 'Viego'],
+    role: 'JUNGLE',
+    joinDayOffset: 0,
+  },
+  {
+    puuid: 'demo-puuid-nova-na1',
+    game_name: 'NovaWard',
+    tag_line: 'NA1',
+    platform: 'na1',
+    profile_icon_id: 7,
+    start_absolute_lp: 2290,
+    trend: 'tilted',
+    seed: 2310,
+    champions: ['Nautilus', 'Thresh', 'Lux', 'Lulu', 'Nautilus'],
+    role: 'SUPPORT',
+    joinDayOffset: 0,
+  },
+];
+
+const DEMO_ROSTERS: Record<string, DemoPlayerSeed[]> = {
+  [DEMO_SHOWCASE_LOBBY_ID]: SHOWCASE_PLAYERS,
+  [DEMO_LAS_LOBBY_ID]: LAS_TRYHARDS_PLAYERS,
+  [DEMO_STREAMERS_LOBBY_ID]: STREAMERS_CUP_PLAYERS,
+  [DEMO_ROAD_TO_MASTER_ID]: ROAD_TO_MASTER_PLAYERS,
+};
+
+const ALL_DEMO_PLAYER_SEEDS: DemoPlayerSeed[] = [
+  ...SHOWCASE_PLAYERS,
+  ...LAS_TRYHARDS_PLAYERS,
+  ...STREAMERS_CUP_PLAYERS,
+  ...ROAD_TO_MASTER_PLAYERS,
 ];
 
 const ROLE_ITEM_BUILDS: Record<DemoPlayerSeed['role'], number[][]> = {
@@ -343,7 +573,7 @@ function buildDemoPlayer(seedConfig: DemoPlayerSeed, allSlots: DateSlot[]): Demo
 }
 
 export function isDemoLobbyId(id: string): boolean {
-  return id === DEMO_SHOWCASE_LOBBY_ID || id === DEMO_LAS_LOBBY_ID;
+  return Object.prototype.hasOwnProperty.call(DEMO_ROSTERS, id);
 }
 
 export function getDemoLobbies(): DemoLobbyRecord[] {
@@ -353,15 +583,31 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
 
   return [
     {
+      id: DEMO_STREAMERS_LOBBY_ID,
+      name: 'Reto Streamers Cono Sur',
+      start_date: new Date(now - 5 * dayMs).toISOString(),
+      end_date: new Date(now + 9 * dayMs).toISOString(),
+      active: true,
+      created_by: null,
+      plan_tier: 'free',
+      views_count: 2180 + getDemoLobbyViewIncrement(DEMO_STREAMERS_LOBBY_ID),
+      settings: {
+        maxPlayers: 10,
+        defaultPlatform: 'la2',
+        refreshCooldownMinutes: 180,
+        lastRefreshedAt: new Date(now - 9 * minuteMs).toISOString(),
+      },
+    },
+    {
       id: DEMO_SHOWCASE_LOBBY_ID,
-      name: 'SoloQ Challenge 2026 — Demo Pública',
+      name: 'SoloQ Challenge 2026',
       start_date: new Date(now - 14 * dayMs).toISOString(),
       end_date: new Date(now + 16 * dayMs).toISOString(),
       active: true,
       created_by: null,
       plan_tier: 'free',
+      views_count: 1420 + getDemoLobbyViewIncrement(DEMO_SHOWCASE_LOBBY_ID),
       settings: {
-        onlyUnranked: false,
         maxPlayers: 10,
         defaultPlatform: 'la2',
         refreshCooldownMinutes: 180,
@@ -370,18 +616,34 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
     },
     {
       id: DEMO_LAS_LOBBY_ID,
-      name: 'Copa LAS Tryhards — Exhibición',
+      name: 'Copa LAS Tryhards',
       start_date: new Date(now - 10 * dayMs).toISOString(),
-      end_date: new Date(now + 9 * dayMs).toISOString(),
+      end_date: new Date(now + 11 * dayMs).toISOString(),
       active: true,
       created_by: null,
       plan_tier: 'free',
+      views_count: 890 + getDemoLobbyViewIncrement(DEMO_LAS_LOBBY_ID),
       settings: {
-        onlyUnranked: false,
         maxPlayers: 10,
         defaultPlatform: 'la2',
         refreshCooldownMinutes: 180,
         lastRefreshedAt: new Date(now - 22 * minuteMs).toISOString(),
+      },
+    },
+    {
+      id: DEMO_ROAD_TO_MASTER_ID,
+      name: 'Road to Master · EUW vs NA',
+      start_date: new Date(now - 18 * dayMs).toISOString(),
+      end_date: new Date(now + 12 * dayMs).toISOString(),
+      active: true,
+      created_by: null,
+      plan_tier: 'free',
+      views_count: 640 + getDemoLobbyViewIncrement(DEMO_ROAD_TO_MASTER_ID),
+      settings: {
+        maxPlayers: 12,
+        defaultPlatform: 'euw1',
+        refreshCooldownMinutes: 180,
+        lastRefreshedAt: new Date(now - 31 * minuteMs).toISOString(),
       },
     },
   ];
@@ -393,18 +655,49 @@ export function getDemoLobbyById(id: string): DemoLobbyRecord | null {
 
 export function getDemoLobbyPlayers(lobbyId: string): DemoLeaderboardPlayer[] {
   const dateSlots = getRecentDateSlots(12);
-  const seeds = lobbyId === DEMO_LAS_LOBBY_ID ? LAS_TRYHARDS_PLAYERS : SHOWCASE_PLAYERS;
+  const seeds = DEMO_ROSTERS[lobbyId] ?? SHOWCASE_PLAYERS;
   return seeds.map((s) => buildDemoPlayer(s, dateSlots));
 }
 
+export function getDemoLobbyDirectory(): LobbyDirectoryItem[] {
+  return getDemoLobbies().map((lobby) => {
+    const players = getDemoLobbyPlayers(lobby.id);
+    const rankedByLp = [...players].sort((a, b) => b.current_absolute_lp - a.current_absolute_lp);
+    const leaderPlayer = rankedByLp[0] ?? null;
+    const platforms = Array.from(new Set(players.map((p) => p.platform)));
+
+    return {
+      id: lobby.id,
+      name: lobby.name,
+      start_date: lobby.start_date,
+      end_date: lobby.end_date,
+      active: lobby.active,
+      views_count: lobby.views_count,
+      player_count: players.length,
+      leader: leaderPlayer
+        ? {
+            game_name: leaderPlayer.game_name,
+            tag_line: leaderPlayer.tag_line,
+            tier: leaderPlayer.tier,
+            division: leaderPlayer.division,
+            lp: leaderPlayer.lp,
+            delta: leaderPlayer.delta,
+          }
+        : null,
+      platforms,
+      participant_names: players.map((p) => `${p.game_name}#${p.tag_line}`),
+    };
+  });
+}
+
 function findDemoPlayerSeedByPuuid(puuid: string): DemoPlayerSeed | undefined {
-  return [...SHOWCASE_PLAYERS, ...LAS_TRYHARDS_PLAYERS].find((p) => p.puuid === puuid);
+  return ALL_DEMO_PLAYER_SEEDS.find((p) => p.puuid === puuid);
 }
 
 function findDemoPlayerSeedByRiotId(gameName: string, tagLine: string): DemoPlayerSeed | undefined {
   const normName = gameName.trim().toLowerCase();
   const normTag = tagLine.trim().replace(/^#/, '').toLowerCase();
-  return [...SHOWCASE_PLAYERS, ...LAS_TRYHARDS_PLAYERS].find(
+  return ALL_DEMO_PLAYER_SEEDS.find(
     (p) => p.game_name.toLowerCase() === normName && p.tag_line.toLowerCase() === normTag,
   );
 }
@@ -445,7 +738,7 @@ export function getDemoPlayerFullData(
     : inferPlatformFromTag(cleanTag, DEFAULT_RIOT_PLATFORM);
   const seed = hashString(`${cleanName.toLowerCase()}#${cleanTag.toLowerCase()}@${resolvedPlatform}`);
   const rand = createSeededRandom(seed);
-  const absLp = 1200 + Math.floor(rand() * 1900); // Gold IV to Master 300 LP
+  const absLp = 1200 + Math.floor(rand() * 1900);
   const rank = getTierFromAbsoluteLP(absLp);
   const wins = 35 + Math.floor(rand() * 65);
   const losses = 30 + Math.floor(rand() * 60);
@@ -504,7 +797,7 @@ export function getDemoPlayerMatches(puuid: string, tagLine: string = 'LAS'): Ma
             : 0.55;
     const win = rand() < winBias;
 
-    const durationSeconds = 1380 + Math.floor(rand() * 960); // 23m to 39m
+    const durationSeconds = 1380 + Math.floor(rand() * 960);
     const hoursAgo = 2 + i * 5 + Math.floor(rand() * 3);
     const gameCreation = nowMs - hoursAgo * 60 * 60 * 1000;
 

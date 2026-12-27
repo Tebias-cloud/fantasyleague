@@ -11,8 +11,9 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 - [ ] Deploy the app to Vercel with `NEXT_PUBLIC_DEMO_MODE=true` while the Production Key is pending review (never use a Development or Personal key for public consumption).
 - [ ] Replace `public/riot.txt` with the exact verification token generated in the Riot Developer Portal and verify `https://<YOUR_DOMAIN>/riot.txt` returns HTTP `200` with plain text.
 - [ ] Confirm public unauthenticated access to:
-  - `https://<YOUR_DOMAIN>/` (Landing page)
-  - `https://<YOUR_DOMAIN>/lobbies` (Public lobby directory)
+  - `https://<YOUR_DOMAIN>/` (Home directory with instant search and Most Visited public rooms)
+  - `https://<YOUR_DOMAIN>/lobbies` (Full public lobby directory)
+  - `https://<YOUR_DOMAIN>/lobbies/new` (Streamlined lobby creation flow)
   - `https://<YOUR_DOMAIN>/lobbies/demo-soloq-challenge` (Complete public showcase lobby with rankings, 3-mode ELO chart, and match history)
   - `https://<YOUR_DOMAIN>/terms` (Terms of Service)
   - `https://<YOUR_DOMAIN>/privacy` (Privacy Policy)
@@ -38,7 +39,7 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 
 > **SoloQ Race** is a 100% free, community-focused web application for League of Legends players who want to organize friendly SoloQ LP climbing challenges with their friends.
 >
-> A lobby creator sets a challenge name, start/end dates (7 to 90 days), optional eligibility rules (max players and Unranked-only mode), and a list of public Riot IDs (`GameName#TAG`). SoloQ Race records each participant's baseline SoloQ rank on join and tracks their League Points (LP) delta, net Win/Loss balance, rank tier progression, and recent match summaries over the duration of the challenge.
+> A lobby creator sets a challenge name, duration (7 to 90 days via quick presets or custom dates), max player limit, and a list of public Riot IDs (`GameName#TAG`) with each account's explicitly selected server (Unranked and Ranked accounts can compete together). SoloQ Race records each participant's baseline SoloQ rank on join and tracks their League Points (LP) delta, net Win/Loss balance, rank tier progression, and recent match summaries over the duration of the challenge.
 >
 > All leaderboards, interactive multi-view progression charts (**LP Ganados / Delta**, **Balance W/L**, and **ELO Real** with smart gap compression), and expandable player statistics are publicly browsable without requiring login. Passwordless Magic Link authentication (via Supabase Auth) is only required to create or manage a lobby so that write operations and Riot API refresh triggers remain restricted exclusively to authenticated lobby owners.
 >
@@ -106,8 +107,8 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 > 5. **Server-Side Match-V5 TTL Cache:**
 >    - Expanded player match histories are cached server-side in a bounded TTL cache (15-minute TTL, max 500 entries) so multiple visitors expanding the same player do not trigger redundant `match-v5` calls.
 >
-> 6. **Graceful Degradation / Demo Fallback:**
->    - While awaiting Production Key approval (`NEXT_PUBLIC_DEMO_MODE=true`), or if `RIOT_API_KEY` is missing or expired (`401`/`403`), the app automatically serves curated demonstration data with a clear disclosure banner—ensuring zero unauthorized Dev/Personal key traffic and zero broken views.
+> 6. **Preloaded Public Datasets During Review / Graceful Fallback:**
+>    - While awaiting Production Key approval (`NEXT_PUBLIC_DEMO_MODE=true`), or if `RIOT_API_KEY` is missing or expired (`401`/`403`), the app silently serves preloaded public showcase datasets—ensuring zero unauthorized Dev/Personal key traffic and zero broken views while Riot reviews the application.
 
 ---
 
@@ -128,8 +129,8 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 > Note: The initial MVP UI is in Spanish (targeting LATAM players first, with an English toggle planned next); exact UI labels are quoted below.
 >
 > **How to test without creating an account:**
-> 1. Visit the homepage (`/`) and click **"Explorar sala pública"** (or go directly to `/lobbies/demo-soloq-challenge`).
-> 2. Inspect the **Progreso General** chart and switch between its 3 views: **LP Ganados (Delta)**, **Balance W/L** (showing net wins minus losses and staggered join dates starting cleanly at `0`), and **ELO Real** (smart compressed scale for wide tier spreads). Toggle individual player chips or switch between **Top 4** and **Todos**.
+> 1. Visit the homepage (`/`) — public rooms are immediately browsable with live search (by room name or participant Riot ID) and sorting (**Más visitadas**, **Más recientes**, **Más jugadores**). Click **"SoloQ Challenge 2026"** (or go directly to `/lobbies/demo-soloq-challenge`).
+> 2. Inspect the **Progreso** chart with its fixed top readout bar and vertical crosshair, and switch between its 3 views: **LP Ganados**, **Balance W/L** (showing net wins minus losses and staggered join dates starting cleanly at `0`), and **ELO Real** (smart compressed scale for wide tier spreads). Toggle individual player chips or switch between **Top 4** and **Todos**.
 > 3. Check the cached refresh indicator (*"Última actualización hace X min"* and room cooldown policy).
 > 4. Click any summoner row in the leaderboard to expand their **individual LP progression chart**, average KDA/CS stats, and **5 recent matches** (champions, items, and 5v5 team rosters).
-> 5. Browse `/lobbies`, `/terms`, `/privacy`, and `/riot.txt` — all accessible without login or Magic Link barriers.
+> 5. Browse `/lobbies`, `/lobbies/new`, `/terms`, `/privacy`, and `/riot.txt` — all accessible without login or Magic Link barriers (while write actions require Magic Link authentication).

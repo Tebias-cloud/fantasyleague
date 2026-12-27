@@ -6,7 +6,6 @@
 import { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import PlayerChart from './PlayerChart';
 import GlobalChart from './GlobalChart';
-import { DemoBannerBar } from './DemoBannerBar';
 import {
   RefreshCw,
   UserPlus,
@@ -27,7 +26,6 @@ import {
 import { addPlayerToLobby, refreshLobbyPlayers, getPlayerMatchesAction } from '@/app/actions/riot-actions';
 import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
 import type { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
-import type { DemoModeReason } from '@/lib/demo-mode';
 import {
   formatCooldownPolicyEs,
   formatLastUpdatedEs,
@@ -112,8 +110,6 @@ export interface LeaderboardPlayer {
 interface LeaderboardTableProps {
   lobbyId: string;
   isOwner?: boolean;
-  isDemoLobby?: boolean;
-  globalDemoActive?: boolean;
   initialPlayers?: LeaderboardPlayer[];
   initialRefreshStatus?: RefreshCooldownStatus;
   ddragonVersion?: string;
@@ -145,8 +141,6 @@ function StatusBadgeIcon({ type }: { type: StatusBadgeType }) {
 export default function LeaderboardTable({
   lobbyId,
   isOwner = false,
-  isDemoLobby = false,
-  globalDemoActive = false,
   initialPlayers,
   initialRefreshStatus,
   ddragonVersion = FALLBACK_DDRAGON_VERSION,
@@ -154,7 +148,6 @@ export default function LeaderboardTable({
 }: LeaderboardTableProps) {
   const [players, setPlayers] = useState<LeaderboardPlayer[]>(() => initialPlayers ?? []);
   const [expandedPlayer, setExpandedPlayer] = useState<string | null>(null);
-  const [runtimeDemoReason, setRuntimeDemoReason] = useState<DemoModeReason>(null);
   const [refreshStatus, setRefreshStatus] = useState<RefreshCooldownStatus | null>(
     () => initialRefreshStatus ?? null,
   );
@@ -278,9 +271,6 @@ export default function LeaderboardTable({
         try {
           const result = await getPlayerMatchesAction(puuid);
           setPlayerMatches((prev) => ({ ...prev, [puuid]: result.matches }));
-          if (result.isDemo && !globalDemoActive && !isDemoLobby) {
-            setRuntimeDemoReason(result.reason ?? 'invalid_api_key');
-          }
         } catch (err) {
           console.error('Error loading matches:', err);
         } finally {
@@ -463,9 +453,6 @@ export default function LeaderboardTable({
 
       {/* Leaderboard Section */}
       <div className="space-y-6">
-        {runtimeDemoReason && !globalDemoActive && !isDemoLobby && (
-          <DemoBannerBar reason={runtimeDemoReason} showShowcaseLink={false} compact />
-        )}
         {!isOwner && error && (
           <div className="flex items-center gap-2 text-rose-200 text-xs font-medium bg-rose-500/[0.08] border border-rose-500/20 p-3 rounded-xl">
             <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
