@@ -30,7 +30,7 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 - **Domain Verification File:** `https://<YOUR_DOMAIN>/riot.txt`
 - **Game:** League of Legends
 - **Monetization:** 100% Free community tool (no payments, no paid tiers, no ads, no prizes or wagering).
-- **Regions Supported:** Americas (`NA1`, `LA1`, `LA2`, `BR1`), Europe (`EUW1`, `EUN1`, `TR1`, `RU`), Asia (`KR`, `JP1`), and SEA (`OC1`, `PH2`, `SG2`, `TH2`, `TW2`, `VN2`).
+- **Regions Supported:** Primary launch regions: Americas (`LA2`, `LA1`, `NA1`, `BR1`), with multi-region routing architecture supporting Europe (`EUW1`, `EUN1`, `TR1`, `RU`), Asia (`KR`, `JP1`), and SEA (`OC1`, `SG2`, `TW2`, `VN2`).
 
 ---
 
@@ -124,6 +124,8 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 
 ## 6. Reviewer Walkthrough (Optional "Additional Notes" Field)
 
+> Note: The initial MVP UI is in Spanish (targeting LATAM players first, with an English toggle planned next); exact UI labels are quoted below.
+>
 > **How to test without creating an account:**
 > 1. Visit the homepage (`/`) and click **"Explorar sala pública"** (or go directly to `/lobbies/demo-soloq-challenge`).
 > 2. Inspect the **Progreso General** chart and switch between its 3 views: **LP Ganados (Delta)**, **Balance W/L** (showing net wins minus losses and staggered join dates starting cleanly at `0`), and **ELO Real** (smart compressed scale for wide tier spreads). Toggle individual player chips or switch between **Top 4** and **Todos**.
