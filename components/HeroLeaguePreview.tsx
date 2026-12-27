@@ -65,9 +65,9 @@ export default function HeroLeaguePreview({
       <div className="h-px w-full bg-gradient-to-r from-transparent via-[#C89B3C]/50 to-transparent" />
 
       {/* Card header */}
-      <div className="px-5 sm:px-6 pt-5 pb-4 border-b border-white/[0.06] flex items-start justify-between gap-4">
+      <div className="px-5 pt-4 pb-3 border-b border-white/[0.06] flex items-start justify-between gap-4">
         <div className="min-w-0">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2 mb-0.5">
             <span className="inline-block w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
             <span className="text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-400">
               Vista previa de liga
@@ -78,14 +78,14 @@ export default function HeroLeaguePreview({
               </span>
             )}
           </div>
-          <h2 className="text-base sm:text-lg font-semibold text-slate-100 truncate">
+          <h2 className="text-sm sm:text-base font-semibold text-slate-100 truncate">
             {lobbyName}
           </h2>
         </div>
 
         <Link
           href={`/lobbies/${lobbyId}`}
-          className="shrink-0 inline-flex items-center gap-1 text-xs font-medium text-[#D4AF5A] hover:text-[#E5C67A] bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] rounded-lg px-3 py-1.5 transition-colors"
+          className="shrink-0 inline-flex items-center gap-1 text-xs font-medium text-[#D4AF5A] hover:text-[#E5C67A] bg-white/[0.03] hover:bg-white/[0.06] border border-white/[0.08] rounded-lg px-2.5 py-1.5 transition-colors"
         >
           Abrir sala
           <ArrowUpRight className="w-3.5 h-3.5" />
@@ -93,8 +93,8 @@ export default function HeroLeaguePreview({
       </div>
 
       {/* Minimalist ELO trajectory strip */}
-      <div className="px-5 sm:px-6 py-4 bg-[#0C0F16] border-b border-white/[0.06]">
-        <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2.5">
+      <div className="px-5 py-3 bg-[#0C0F16] border-b border-white/[0.06]">
+        <div className="flex items-center justify-between text-[11px] text-slate-400 mb-2">
           <span className="inline-flex items-center gap-1.5 font-medium text-slate-300">
             <TrendingUp className="w-3.5 h-3.5 text-[#C89B3C]" />
             Curva de ELO · Top 3
@@ -104,7 +104,7 @@ export default function HeroLeaguePreview({
           </span>
         </div>
 
-        <div className="relative h-20 w-full">
+        <div className="relative h-16 w-full">
           <svg
             viewBox="0 0 360 80"
             preserveAspectRatio="none"
@@ -165,7 +165,7 @@ export default function HeroLeaguePreview({
           return (
             <div
               key={player.puuid}
-              className="px-5 sm:px-6 py-3 flex items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors"
+              className="px-5 py-2.5 flex items-center justify-between gap-3 hover:bg-white/[0.02] transition-colors"
             >
               <div className="flex items-center gap-3 min-w-0">
                 <span
@@ -217,7 +217,7 @@ export default function HeroLeaguePreview({
       </div>
 
       {/* Card footer */}
-      <div className="px-5 sm:px-6 py-3 bg-[#0C0F16] border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
+      <div className="px-5 py-2.5 bg-[#0C0F16] border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] text-slate-500">
         <span>{players.length} invocadores en el draft</span>
         <span>Clic en cualquier jugador para ver últimas 5 partidas</span>
       </div>

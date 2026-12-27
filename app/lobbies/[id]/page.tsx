@@ -1,8 +1,7 @@
 import LeaderboardTable from '@/components/LeaderboardTable';
 import { createClient } from '@supabase/supabase-js';
 import { notFound } from 'next/navigation';
-import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { Calendar } from 'lucide-react';
 import LobbyAdminControls from '@/components/LobbyAdminControls';
 import { DemoBannerBar } from '@/components/DemoBannerBar';
 import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
@@ -69,51 +68,59 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
 
   const isOwner = Boolean(!isDemoLobby && user && lobby.created_by && user.id === lobby.created_by);
 
-  // Calcular días restantes
   const endDate = new Date(lobby.end_date);
   const now = new Date();
   const diffTime = endDate.getTime() - now.getTime();
   const diffDays = Math.max(0, Math.ceil(diffTime / (1000 * 60 * 60 * 24)));
 
   return (
-    <main className="min-h-screen bg-slate-950 py-12 px-4 sm:px-6">
-      <div className="max-w-7xl mx-auto space-y-8">
-        
-        {/* Navigation header */}
-        <div className="flex justify-between items-center">
-          <Link 
-            href="/lobbies"
-            className="group inline-flex items-center gap-2 text-slate-400 hover:text-white font-bold text-sm bg-slate-900/60 hover:bg-slate-900 border border-slate-800 hover:border-slate-700/80 px-4 py-2.5 rounded-xl transition-all duration-300 backdrop-blur-sm"
-          >
-            <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
-            Volver a Salas
-          </Link>
+    <main className="min-h-screen bg-[#090B10] text-slate-100 relative overflow-x-clip py-10 sm:py-12 px-4 sm:px-6 lg:px-8">
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-[420px] bg-[radial-gradient(ellipse_70%_50%_at_50%_-10%,rgba(200,155,60,0.08),transparent_70%)]"
+      />
 
-          <LobbyAdminControls 
-            lobbyId={lobby.id} 
-            initialName={lobby.name} 
-            initialEndDate={lobby.end_date} 
-            isOwner={isOwner}
-          />
-        </div>
-
+      <div className="relative z-10 max-w-5xl mx-auto space-y-8">
         {isDemoLobby && !globalDemoInfo.isDemo && (
-          <div className="max-w-5xl mx-auto">
-            <DemoBannerBar reason="demo_lobby" showShowcaseLink={false} compact />
-          </div>
+          <DemoBannerBar reason="demo_lobby" showShowcaseLink={false} compact />
         )}
 
-        <header className="text-center space-y-4 mb-12">
-          <h1 className="text-4xl md:text-5xl font-extrabold text-transparent bg-clip-text bg-gradient-to-r from-emerald-400 to-cyan-400 tracking-tight">
-            {lobby.name}
-          </h1>
-          <p className="text-slate-400 font-medium">
-            {diffDays > 0 ? (
-              <>Termina en <span className="text-emerald-400">{diffDays} días</span></>
-            ) : (
-              <span className="text-red-400">Torneo finalizado</span>
-            )}
-          </p>
+        <header className="flex flex-col sm:flex-row sm:items-end justify-between gap-4 pb-6 border-b border-white/[0.06]">
+          <div className="space-y-2.5 min-w-0">
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#D4AF5A]">
+                <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
+                Competencia SoloQ
+              </span>
+              {isDemoLobby && (
+                <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md bg-[#C89B3C]/10 border border-[#C89B3C]/25 text-[#D4AF5A]">
+                  Demo Pública
+                </span>
+              )}
+            </div>
+
+            <h1 className="text-3xl sm:text-4xl font-bold tracking-tight text-white">
+              {lobby.name}
+            </h1>
+
+            <p className="inline-flex items-center gap-2 text-sm text-slate-400 tabular-nums">
+              <Calendar className="w-4 h-4 text-slate-500" />
+              {diffDays > 0 ? (
+                <>
+                  Termina en <span className="text-emerald-300 font-semibold">{diffDays} días</span>
+                </>
+              ) : (
+                <span className="text-rose-300 font-semibold">Torneo finalizado</span>
+              )}
+            </p>
+          </div>
+
+          <LobbyAdminControls
+            lobbyId={lobby.id}
+            initialName={lobby.name}
+            initialEndDate={lobby.end_date}
+            isOwner={isOwner}
+          />
         </header>
 
         <LeaderboardTable

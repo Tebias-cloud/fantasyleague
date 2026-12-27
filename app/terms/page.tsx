@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft, FileText, ShieldCheck, Scale, AlertCircle } from 'lucide-react';
+import { FileText, ShieldCheck, Scale, AlertCircle } from 'lucide-react';
 
 export const metadata: Metadata = {
   title: 'Terms of Service — SoloQ Race',
@@ -12,16 +12,6 @@ export default function TermsPage() {
   return (
     <main className="min-h-screen bg-[#090B10] relative overflow-hidden py-14 px-4 sm:px-6">
       <div className="relative z-10 max-w-3xl mx-auto space-y-8">
-        <div className="flex justify-start">
-          <Link
-            href="/"
-            className="group inline-flex items-center gap-2 text-slate-400 hover:text-white font-semibold text-sm bg-[#10141D] hover:bg-[#141923] border border-white/[0.08] hover:border-white/[0.15] px-4 py-2.5 rounded-xl transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
-            Volver al Inicio
-          </Link>
-        </div>
-
         <header className="space-y-3 border-b border-white/[0.08] pb-6">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-[#D4AF5A] bg-[#C89B3C]/10 border border-[#C89B3C]/25 px-3 py-1 rounded-full">
             <FileText className="w-3.5 h-3.5" />

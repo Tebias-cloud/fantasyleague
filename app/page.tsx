@@ -7,7 +7,6 @@ import {
   Layers,
   ShieldCheck,
   Swords,
-  Trophy,
   Users,
 } from 'lucide-react';
 import CreateLobbyForm from '@/components/CreateLobbyForm';
@@ -75,75 +74,46 @@ export default async function Home() {
         className="pointer-events-none absolute inset-x-0 top-0 h-[560px] opacity-[0.18] [background-image:linear-gradient(to_right,rgba(255,255,255,0.06)_1px,transparent_1px),linear-gradient(to_bottom,rgba(255,255,255,0.06)_1px,transparent_1px)] [background-size:64px_64px] [mask-image:linear-gradient(to_bottom,black_20%,transparent_100%)]"
       />
 
-      {/* Minimal Top Navigation Bar */}
-      <div className="relative z-10 border-b border-white/[0.06]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4 pr-36 sm:pr-44">
-          <Link href="/" className="inline-flex items-center gap-2.5 group">
-            <span className="w-8 h-8 rounded-lg bg-[#141923] border border-[#C89B3C]/35 flex items-center justify-center">
-              <Trophy className="w-4 h-4 text-[#D4AF5A]" />
-            </span>
-            <span className="font-semibold tracking-tight text-slate-100 group-hover:text-white transition-colors">
-              SoloQ Race
-            </span>
-          </Link>
-
-          <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-7 text-xs font-medium text-slate-400">
-            <a href="#how-it-works" className="hover:text-slate-100 transition-colors">
-              Cómo funciona
-            </a>
-            <a href="#create-lobby" className="hover:text-slate-100 transition-colors">
-              Crear sala
-            </a>
-            <a href="#recent-lobbies" className="hover:text-slate-100 transition-colors">
-              Salas activas
-            </a>
-            <Link href="/lobbies" className="hover:text-slate-100 transition-colors">
-              Directorio
-            </Link>
-          </nav>
-        </div>
-      </div>
-
-      {/* SECTION 1: Modern Split Esports Hero */}
-      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-14 sm:pt-20 pb-20 sm:pb-24">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-12 lg:gap-10 items-center">
+      {/* SECTION 1: Modern Split Esports Hero (fits 100% desktop 1280x800 & 1440x900) */}
+      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-8 sm:pt-12 lg:pt-14 pb-14 sm:pb-16 lg:pb-20">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 items-center">
           {/* Left: Clean Editorial Hierarchy */}
-          <div className="lg:col-span-6 space-y-7">
+          <div className="lg:col-span-6 space-y-5 sm:space-y-6">
             <div className="inline-flex items-center gap-2 rounded-full bg-white/[0.03] border border-white/[0.08] px-3.5 py-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-slate-300">
               <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
               League of Legends · SoloQ Standings
             </div>
 
-            <div className="space-y-4">
-              <h1 className="text-4xl sm:text-5xl lg:text-[3.4rem] font-bold tracking-[-0.03em] leading-[1.08] text-white">
+            <div className="space-y-3.5">
+              <h1 className="text-4xl sm:text-5xl lg:text-[3.15rem] font-bold tracking-[-0.03em] leading-[1.08] text-white">
                 Compite por cada LP{' '}
                 <span className="text-[#D4AF5A]">con tu propio grupo.</span>
               </h1>
-              <p className="text-base sm:text-lg text-slate-400 leading-relaxed max-w-xl">
+              <p className="text-sm sm:text-base lg:text-[17px] text-slate-400 leading-relaxed max-w-xl">
                 Arma una sala privada con los Riot IDs de tus amigos, fija las fechas del reto y sigue en un solo
                 tablero quién sube más ELO, su curva histórica y sus últimas partidas.
               </p>
             </div>
 
             {/* Clean Primary / Secondary Actions */}
-            <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-1">
+            <div className="flex flex-col sm:flex-row sm:items-center gap-3 pt-0.5">
               <Link
                 href={`/lobbies/${previewLobbyId}`}
-                className="inline-flex items-center justify-center gap-2 bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-semibold text-sm px-6 py-3.5 rounded-xl transition-colors"
+                className="inline-flex items-center justify-center gap-2 bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-semibold text-sm px-6 py-3 rounded-xl transition-colors"
               >
                 Explorar sala pública
                 <ArrowRight className="w-4 h-4" />
               </Link>
               <a
                 href="#create-lobby"
-                className="inline-flex items-center justify-center gap-2 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.10] text-slate-200 font-medium text-sm px-6 py-3.5 rounded-xl transition-colors"
+                className="inline-flex items-center justify-center gap-2 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.10] text-slate-200 font-medium text-sm px-6 py-3 rounded-xl transition-colors"
               >
                 Crear nueva sala
               </a>
             </div>
 
             {/* Subtle Metadata Strip */}
-            <div className="pt-4 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-3 gap-4 text-xs">
+            <div className="pt-3.5 border-t border-white/[0.06] grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
               <div className="flex items-center gap-2.5 text-slate-400">
                 <ShieldCheck className="w-4 h-4 text-[#C89B3C] shrink-0" />
                 <span>API oficial de Riot Games</span>

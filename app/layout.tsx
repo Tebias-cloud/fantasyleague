@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import { Inter } from "next/font/google";
 import "./globals.css";
-import AuthHeader from "@/components/AuthHeader";
+import Navbar from "@/components/Navbar";
 import DemoBanner from "@/components/DemoBanner";
 import Footer from "@/components/Footer";
 
@@ -21,7 +21,7 @@ export default function RootLayout({
     <html lang="es" className="dark">
       <body className={`${inter.className} bg-[#090B10] text-slate-100 antialiased min-h-screen flex flex-col`}>
         <DemoBanner />
-        <AuthHeader />
+        <Navbar />
         <div className="flex-1 flex flex-col">
           {children}
         </div>

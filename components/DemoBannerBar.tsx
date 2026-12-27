@@ -37,7 +37,7 @@ export function DemoBannerBar({
       className={
         compact
           ? 'bg-[#C89B3C]/[0.08] border border-[#C89B3C]/25 rounded-xl px-4 py-2.5 text-slate-200 text-xs flex flex-wrap items-center justify-between gap-2'
-          : 'w-full bg-[#10141D] border-b border-white/[0.07] text-slate-300 text-xs py-2.5 pl-4 pr-36 sm:pr-44'
+          : 'w-full bg-[#10141D] border-b border-white/[0.07] text-slate-300 text-xs py-2 px-4 sm:px-6 lg:px-8'
       }
     >
       <div className={compact ? 'flex flex-wrap items-center gap-x-3 gap-y-1' : 'max-w-7xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-1'}>

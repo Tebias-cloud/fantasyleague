@@ -527,7 +527,7 @@ const GlobalChart = React.memo(function GlobalChart({
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: item.color || '#D4AF5A' }}
                   />
-                  <div className="w-5 h-5 rounded-full overflow-hidden border border-white/[0.1] bg-slate-900 shrink-0">
+                  <div className="w-5 h-5 rounded-full overflow-hidden border border-white/[0.1] bg-[#0A0D13] shrink-0">
                     <SafeProfileIcon
                       iconId={player.profile_icon_id || 0}
                       alt={name}
@@ -976,7 +976,7 @@ const GlobalChart = React.memo(function GlobalChart({
                     className="w-2 h-2 rounded-full shrink-0"
                     style={{ backgroundColor: isVisible ? color : '#475569' }}
                   />
-                  <div className="w-4 h-4 rounded-full overflow-hidden border border-white/[0.1] bg-slate-900 shrink-0">
+                  <div className="w-4 h-4 rounded-full overflow-hidden border border-white/[0.1] bg-[#0A0D13] shrink-0">
                     <SafeProfileIcon
                       iconId={p.profile_icon_id || 0}
                       alt={p.game_name}

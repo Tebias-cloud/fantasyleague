@@ -1,6 +1,6 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { ArrowLeft, Shield, Database, Cookie, Lock, Trash2 } from 'lucide-react';
+import { Shield, Database, Cookie, Lock, Trash2 } from 'lucide-react';
 
 export const metadata: Metadata = {
   title: 'Privacy Policy — SoloQ Race',
@@ -12,16 +12,6 @@ export default function PrivacyPage() {
   return (
     <main className="min-h-screen bg-[#090B10] relative overflow-hidden py-14 px-4 sm:px-6">
       <div className="relative z-10 max-w-3xl mx-auto space-y-8">
-        <div className="flex justify-start">
-          <Link
-            href="/"
-            className="group inline-flex items-center gap-2 text-slate-400 hover:text-white font-semibold text-sm bg-[#10141D] hover:bg-[#141923] border border-white/[0.08] hover:border-white/[0.15] px-4 py-2.5 rounded-xl transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-1" />
-            Volver al Inicio
-          </Link>
-        </div>
-
         <header className="space-y-3 border-b border-white/[0.08] pb-6">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-sky-400 bg-sky-500/10 border border-sky-500/20 px-3 py-1 rounded-full">
             <Shield className="w-3.5 h-3.5" />
