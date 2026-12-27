@@ -36,20 +36,20 @@ export function DemoBannerBar({
       role="status"
       className={
         compact
-          ? 'bg-amber-500/10 border border-amber-500/25 rounded-xl px-4 py-2.5 text-amber-200/90 text-xs flex flex-wrap items-center justify-between gap-2'
-          : 'w-full bg-amber-500/10 border-b border-amber-500/20 text-amber-200/90 text-xs py-2.5 pl-4 pr-36 sm:pr-44'
+          ? 'bg-[#C89B3C]/[0.08] border border-[#C89B3C]/25 rounded-xl px-4 py-2.5 text-slate-200 text-xs flex flex-wrap items-center justify-between gap-2'
+          : 'w-full bg-[#10141D] border-b border-white/[0.07] text-slate-300 text-xs py-2.5 pl-4 pr-36 sm:pr-44'
       }
     >
       <div className={compact ? 'flex flex-wrap items-center gap-x-3 gap-y-1' : 'max-w-7xl mx-auto flex flex-wrap items-center gap-x-3 gap-y-1'}>
-        <span className="inline-flex items-center gap-1.5 font-bold text-amber-300 uppercase tracking-wider text-[10px] bg-amber-500/15 border border-amber-500/30 px-2 py-0.5 rounded-full">
+        <span className="inline-flex items-center gap-1.5 font-semibold text-[#D4AF5A] uppercase tracking-wider text-[10px] bg-[#C89B3C]/12 border border-[#C89B3C]/30 px-2 py-0.5 rounded-md">
           <Sparkles className="w-3 h-3" />
           Demo
         </span>
-        <span className="text-amber-100/90 font-medium">{getReasonDescription(reason)}</span>
+        <span className="text-slate-300 font-normal">{getReasonDescription(reason)}</span>
         {showShowcaseLink && (
           <Link
             href={`/lobbies/${DEMO_SHOWCASE_LOBBY_ID}`}
-            className="text-emerald-300 hover:text-emerald-200 underline underline-offset-4 font-semibold transition-colors"
+            className="text-[#D4AF5A] hover:text-[#E5C67A] underline underline-offset-4 font-medium transition-colors"
           >
             Ver sala pública completa →
           </Link>

@@ -14,8 +14,8 @@ export default async function AuthHeader() {
     <header className="fixed top-0 right-0 z-50 p-3 flex justify-end">
       {user ? (
         <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1.5 bg-slate-900/80 backdrop-blur-sm border border-slate-800 rounded-xl px-3 py-1.5">
-            <User className="w-3.5 h-3.5 text-emerald-400" />
+          <div className="flex items-center gap-1.5 bg-[#10141D]/90 backdrop-blur-md border border-white/[0.08] rounded-xl px-3 py-1.5">
+            <User className="w-3.5 h-3.5 text-[#D4AF5A]" />
             <span className="text-xs font-medium text-slate-300 max-w-[160px] truncate">
               {user.email}
             </span>
@@ -24,7 +24,7 @@ export default async function AuthHeader() {
             <button
               type="submit"
               title="Cerrar sesión"
-              className="flex items-center gap-1.5 bg-slate-900/80 backdrop-blur-sm border border-slate-800 hover:border-slate-700 text-slate-400 hover:text-white rounded-xl px-3 py-1.5 transition-colors text-xs font-medium"
+              className="flex items-center gap-1.5 bg-[#10141D]/90 backdrop-blur-md border border-white/[0.08] hover:border-white/[0.16] text-slate-400 hover:text-white rounded-xl px-3 py-1.5 transition-colors text-xs font-medium"
             >
               <LogOut className="w-3.5 h-3.5" />
               Salir
@@ -34,7 +34,7 @@ export default async function AuthHeader() {
       ) : (
         <Link
           href="/login"
-          className="flex items-center gap-1.5 bg-slate-900/80 backdrop-blur-sm border border-slate-800 hover:border-emerald-500/50 text-slate-400 hover:text-emerald-400 rounded-xl px-3 py-1.5 transition-colors text-xs font-medium"
+          className="flex items-center gap-1.5 bg-[#10141D]/90 backdrop-blur-md border border-white/[0.08] hover:border-[#C89B3C]/50 text-slate-300 hover:text-[#D4AF5A] rounded-xl px-3.5 py-1.5 transition-colors text-xs font-medium"
         >
           <LogIn className="w-3.5 h-3.5" />
           Iniciar sesión

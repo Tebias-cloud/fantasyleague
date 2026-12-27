@@ -7,7 +7,7 @@ import Link from 'next/link';
 export const dynamic = 'force-dynamic';
 
 export const metadata = {
-  title: 'Iniciar sesión — LoL Fantasy League',
+  title: 'Iniciar sesión — SoloQ Race',
 };
 
 export default async function LoginPage() {
@@ -29,7 +29,7 @@ export default async function LoginPage() {
             <Trophy className="w-8 h-8 text-emerald-400" />
           </div>
           <h1 className="text-3xl font-extrabold text-white tracking-tight">
-            Fantasy League
+            SoloQ Race
           </h1>
           <p className="text-slate-400 text-sm">
             Ingresa tu email y te enviamos un enlace mágico para acceder.

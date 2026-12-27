@@ -7,6 +7,7 @@ import LobbyAdminControls from '@/components/LobbyAdminControls';
 import { DemoBannerBar } from '@/components/DemoBannerBar';
 import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
 import { getAuthUser } from '@/lib/auth';
+import { getLatestDDragonVersion } from '@/lib/ddragon';
 import { getDemoLobbyById } from '@/lib/demo-data';
 import { getDemoModeInfo, hasConfiguredSupabase } from '@/lib/demo-mode';
 
@@ -59,10 +60,11 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
   }
 
   // Strictly read from Supabase cache (or demo dataset) — zero Riot API calls on page load/reload.
-  const [user, initialPlayers, initialRefreshStatus] = await Promise.all([
+  const [user, initialPlayers, initialRefreshStatus, ddragonVersion] = await Promise.all([
     isDemoLobby ? Promise.resolve(null) : getAuthUser(),
     getLobbyPlayers(id),
     getLobbyRefreshStatus(id),
+    getLatestDDragonVersion(),
   ]);
 
   const isOwner = Boolean(!isDemoLobby && user && lobby.created_by && user.id === lobby.created_by);
@@ -121,6 +123,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
           globalDemoActive={globalDemoInfo.isDemo}
           initialPlayers={initialPlayers}
           initialRefreshStatus={initialRefreshStatus}
+          ddragonVersion={ddragonVersion}
         />
       </div>
     </main>

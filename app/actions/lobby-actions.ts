@@ -1,7 +1,7 @@
 "use server";
 
 import { createClient } from '@supabase/supabase-js';
-import { calculateAbsoluteLP, getPlayerFullData } from '@/lib/riot-api';
+import { calculateAbsoluteLP, getPlayerFullData, type LeagueInfo } from '@/lib/riot-api';
 import { requireAuth } from '@/lib/auth';
 import {
   getDemoLobbies,
@@ -10,6 +10,11 @@ import {
   isDemoLobbyId,
 } from '@/lib/demo-data';
 import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
+import {
+  clampMaxPlayers,
+  parseAndValidateRiotIdList,
+  validateLobbyDuration,
+} from '@/lib/lobby-validation';
 import {
   DEFAULT_FREE_COOLDOWN_MINUTES,
   evaluateRefreshCooldown,
@@ -39,68 +44,97 @@ export async function createLobby(formData: {
 
   const trimmedName = (formData.name || '').trim();
   if (!trimmedName) {
-    throw new Error("El nombre de la sala es obligatorio.");
+    throw new Error('El nombre de la sala es obligatorio.');
   }
 
-  const startDate = new Date(formData.startDate);
-  const endDate = new Date(formData.endDate);
-
-  if (isNaN(startDate.getTime()) || isNaN(endDate.getTime())) {
-    throw new Error("Fechas inválidas para la sala.");
+  const durationCheck = validateLobbyDuration(formData.startDate, formData.endDate);
+  if (!durationCheck.valid) {
+    throw new Error(durationCheck.error);
   }
 
-  if (startDate >= endDate) {
-    throw new Error("La fecha de inicio debe ser anterior a la fecha de término.");
+  const maxPlayers = clampMaxPlayers(Number(formData.maxPlayers) || 10);
+  const onlyUnranked = Boolean(formData.onlyUnranked);
+
+  const parsedPlayers = parseAndValidateRiotIdList(formData.players, maxPlayers);
+  if (!parsedPlayers.valid) {
+    throw new Error(parsedPlayers.error);
+  }
+
+  // Pre-validate all players via Riot API BEFORE inserting the lobby to avoid orphaned lobbies
+  // and to enforce onlyUnranked strictly with clear player feedback.
+  const resolvedPlayers: LeagueInfo[] = [];
+  const notFoundPlayers: string[] = [];
+
+  for (const item of parsedPlayers.players) {
+    try {
+      const riotData = await getPlayerFullData(item.gameName, item.tagLine);
+      resolvedPlayers.push(riotData);
+    } catch (error: unknown) {
+      const errMsg = error instanceof Error ? error.message : 'Error procesando jugador';
+      console.error(`Error pre-validating player ${item.raw}:`, errMsg);
+      notFoundPlayers.push(item.raw);
+    }
+  }
+
+  if (notFoundPlayers.length > 0 && resolvedPlayers.length === 0) {
+    throw new Error(
+      `No se pudo encontrar a los invocadores ingresados (${notFoundPlayers.slice(0, 3).join(', ')}). Verifica el formato Nombre#TAG.`,
+    );
+  }
+
+  if (onlyUnranked) {
+    const rankedViolators = resolvedPlayers.filter((p) => p.tier.toUpperCase() !== 'UNRANKED');
+    if (rankedViolators.length > 0) {
+      const list = rankedViolators
+        .map((p) => `${p.game_name}#${p.tag_line} (${p.tier}${p.division ? ` ${p.division}` : ''})`)
+        .join(', ');
+      throw new Error(
+        `No se puede crear la sala: la regla "Solo cuentas Unranked" está activa y los siguientes invocadores ya tienen rango: ${list}.`,
+      );
+    }
+  }
+
+  // Deduplicate by resolved PUUID just in case two Riot IDs mapped to the same account
+  const uniquePlayers = Array.from(
+    new Map(resolvedPlayers.map((p) => [p.puuid, p])).values(),
+  );
+
+  if (uniquePlayers.length > maxPlayers) {
+    throw new Error(`La cantidad de invocadores (${uniquePlayers.length}) supera el límite máximo de ${maxPlayers}.`);
   }
 
   // 1. Crear el lobby
+  const nowIso = new Date().toISOString();
   const { data: lobbyData, error: lobbyError } = await supabaseAdmin
     .from('lobbies')
     .insert([
       {
         name: trimmedName,
-        start_date: startDate.toISOString(),
-        end_date: endDate.toISOString(),
+        start_date: durationCheck.startDate.toISOString(),
+        end_date: durationCheck.endDate.toISOString(),
         settings: {
-          onlyUnranked: Boolean(formData.onlyUnranked),
-          maxPlayers: Number(formData.maxPlayers) || 10,
+          onlyUnranked,
+          maxPlayers,
           refreshCooldownMinutes: DEFAULT_FREE_COOLDOWN_MINUTES,
-          lastRefreshedAt: new Date().toISOString(),
+          lastRefreshedAt: nowIso,
         },
         active: true,
         created_by: user.id,
-      }
+      },
     ])
     .select('id')
     .single();
 
   if (lobbyError || !lobbyData) {
-    console.error("Error creating lobby:", lobbyError);
-    throw new Error("No se pudo crear la sala.");
+    console.error('Error creating lobby:', lobbyError);
+    throw new Error('No se pudo crear la sala.');
   }
 
   const lobbyId = lobbyData.id;
 
-  // 2. Procesar jugadores
-  const playerLines = formData.players
-    .split('\n')
-    .map(line => line.trim())
-    .filter(line => line.length > 0);
-
-  const validPlayerLines = playerLines.filter(line => line.includes('#'));
-
-  if (playerLines.length > 0 && validPlayerLines.length === 0) {
-    throw new Error("Debes incluir el #TAG de Riot para cada jugador (ej: Nombre#TAG)");
-  }
-
-  for (const line of validPlayerLines) {
-    const [gameName, tagLine] = line.split('#');
-    if (!gameName || !tagLine) continue;
-
+  // 2. Persistir jugadores validados, baseline y primer snapshot
+  for (const riotData of uniquePlayers) {
     try {
-      const riotData = await getPlayerFullData(gameName.trim(), tagLine.trim().replace(/^#/, ''));
-      
-      // UPSERT en players table
       await supabaseAdmin
         .from('players')
         .upsert({
@@ -110,7 +144,6 @@ export async function createLobby(formData: {
           profile_icon_id: riotData.profile_icon_id,
         });
 
-      // Insert en lobby_players
       await supabaseAdmin
         .from('lobby_players')
         .insert({
@@ -121,7 +154,6 @@ export async function createLobby(formData: {
           start_losses: riotData.losses,
         });
 
-      // Insert initial snapshot
       await supabaseAdmin
         .from('player_snapshots')
         .insert({
@@ -132,10 +164,9 @@ export async function createLobby(formData: {
           total_wins: riotData.wins,
           total_losses: riotData.losses,
         });
-        
     } catch (error: unknown) {
-      const errMsg = error instanceof Error ? error.message : 'Error procesando jugador';
-      console.error(`Error processing player ${line}:`, errMsg);
+      const errMsg = error instanceof Error ? error.message : 'Error guardando jugador';
+      console.error(`Error persisting player ${riotData.game_name}#${riotData.tag_line}:`, errMsg);
     }
   }
 
@@ -163,6 +194,7 @@ interface RawLobbyPlayerRow {
   start_absolute_lp: number;
   start_wins: number;
   start_losses: number;
+  joined_at?: string | null;
   player: RawPlayer | RawPlayer[] | null;
 }
 
@@ -241,9 +273,7 @@ export async function getLobbyPlayers(lobbyId: string) {
     return [];
   }
 
-  const { data, error } = await supabaseAdmin
-    .from('lobby_players')
-    .select(`
+  const baseSelect = `
       start_absolute_lp,
       start_wins,
       start_losses,
@@ -261,20 +291,61 @@ export async function getLobbyPlayers(lobbyId: string) {
           created_at
         )
       )
-    `)
+    `;
+
+  const withJoinedAtSelect = `
+      start_absolute_lp,
+      start_wins,
+      start_losses,
+      joined_at,
+      player:players (
+        puuid,
+        game_name,
+        tag_line,
+        profile_icon_id,
+        player_snapshots (
+          tier,
+          division,
+          lp,
+          total_wins,
+          total_losses,
+          created_at
+        )
+      )
+    `;
+
+  let typedRows: RawLobbyPlayerRow[] = [];
+
+  const { data, error } = await supabaseAdmin
+    .from('lobby_players')
+    .select(withJoinedAtSelect)
     .eq('lobby_id', lobbyId);
 
-  if (error || !data) {
-    console.error("Error fetching lobby players:", error);
-    throw new Error("Failed to fetch lobby players");
-  }
+  if (error && error.code === '42703') {
+    const { data: legacyData, error: legacyError } = await supabaseAdmin
+      .from('lobby_players')
+      .select(baseSelect)
+      .eq('lobby_id', lobbyId);
 
-  const typedRows = data as unknown as RawLobbyPlayerRow[];
+    if (legacyError || !legacyData) {
+      console.error('Error fetching lobby players (legacy fallback):', legacyError);
+      throw new Error('Failed to fetch lobby players');
+    }
+    typedRows = legacyData as unknown as RawLobbyPlayerRow[];
+  } else if (error || !data) {
+    console.error('Error fetching lobby players:', error);
+    throw new Error('Failed to fetch lobby players');
+  } else {
+    typedRows = data as unknown as RawLobbyPlayerRow[];
+  }
 
   return typedRows.map((row) => {
     const player = Array.isArray(row.player) ? row.player[0] : row.player;
-    
+    const joinedAtMs = row.joined_at ? Date.parse(row.joined_at) : NaN;
+    const hasJoinedAt = !Number.isNaN(joinedAtMs);
+
     if (!player) {
+      const fallbackTs = hasJoinedAt ? joinedAtMs : Date.now();
       return {
         puuid: '',
         game_name: 'Desconocido',
@@ -289,16 +360,31 @@ export async function getLobbyPlayers(lobbyId: string) {
         wins: 0,
         losses: 0,
         winrate: 0,
-        history: [{ date: 'Inicio', lp: row.start_absolute_lp }]
+        joined_at: row.joined_at ?? undefined,
+        history: [
+          {
+            date: 'Inicio',
+            timestamp: fallbackTs,
+            lp: row.start_absolute_lp,
+            wins: 0,
+            losses: 0,
+            netWins: 0,
+          },
+        ],
       };
     }
 
-    const snapshots = (player.player_snapshots || []).slice().sort((a, b) => 
-      new Date(a.created_at).getTime() - new Date(b.created_at).getTime()
-    );
+    const allSnapshots = (player.player_snapshots || [])
+      .slice()
+      .sort((a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime());
 
-    const latestSnapshot = snapshots[snapshots.length - 1];
-    
+    // Filter out snapshots recorded before the player joined this lobby (with 60s tolerance for initial insert)
+    const snapshots = hasJoinedAt
+      ? allSnapshots.filter((snap) => new Date(snap.created_at).getTime() >= joinedAtMs - 60_000)
+      : allSnapshots;
+
+    const latestSnapshot = snapshots[snapshots.length - 1] ?? allSnapshots[allSnapshots.length - 1];
+
     const currentTier = latestSnapshot?.tier || 'UNRANKED';
     const currentDivision = latestSnapshot?.division || '';
     const currentLp = latestSnapshot?.lp || 0;
@@ -307,22 +393,42 @@ export async function getLobbyPlayers(lobbyId: string) {
 
     const currentAbsoluteLp = calculateAbsoluteLP(currentTier, currentDivision, currentLp);
     const delta = currentAbsoluteLp - row.start_absolute_lp;
-    
+
     const totalGames = currentWins + currentLosses;
     const winrate = totalGames > 0 ? Math.round((currentWins / totalGames) * 100) : 0;
 
     const history = snapshots.map((snap) => {
       const snapAbsLp = calculateAbsoluteLP(snap.tier, snap.division, snap.lp);
+      const snapWins = Math.max(0, (snap.total_wins ?? row.start_wins) - row.start_wins);
+      const snapLosses = Math.max(0, (snap.total_losses ?? row.start_losses) - row.start_losses);
+      const snapTs = new Date(snap.created_at).getTime();
+
       return {
-        date: new Date(snap.created_at).toLocaleDateString('es-ES', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }),
-        lp: snapAbsLp
+        date: new Date(snapTs).toLocaleDateString('es-ES', {
+          month: 'short',
+          day: 'numeric',
+          hour: '2-digit',
+          minute: '2-digit',
+        }),
+        timestamp: snapTs,
+        lp: snapAbsLp,
+        wins: snapWins,
+        losses: snapLosses,
+        netWins: snapWins - snapLosses,
       };
     });
 
     if (history.length === 0) {
+      const startTs = hasJoinedAt ? joinedAtMs : Date.now();
       history.push({
-        date: 'Inicio',
-        lp: row.start_absolute_lp
+        date: hasJoinedAt
+          ? new Date(startTs).toLocaleDateString('es-ES', { month: 'short', day: 'numeric' })
+          : 'Inicio',
+        timestamp: startTs,
+        lp: row.start_absolute_lp,
+        wins: 0,
+        losses: 0,
+        netWins: 0,
       });
     }
 
@@ -340,7 +446,8 @@ export async function getLobbyPlayers(lobbyId: string) {
       wins: Math.max(0, currentWins - row.start_wins),
       losses: Math.max(0, currentLosses - row.start_losses),
       winrate,
-      history
+      joined_at: row.joined_at ?? undefined,
+      history,
     };
   });
 }
@@ -358,7 +465,7 @@ export async function getRecentLobbies() {
     .limit(10);
 
   if (error) {
-    console.error("Error fetching recent lobbies:", error);
+    console.error('Error fetching recent lobbies:', error);
     return getDemoLobbies();
   }
 
@@ -381,7 +488,7 @@ export async function getAllLobbies() {
     .limit(50);
 
   if (error) {
-    console.error("Error fetching all lobbies:", error);
+    console.error('Error fetching all lobbies:', error);
     return getDemoLobbies();
   }
 
@@ -400,7 +507,6 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
 
     const user = await requireAuth();
 
-    // Check ownership
     const { data: lobby, error: fetchError } = await supabaseAdmin
       .from('lobbies')
       .select('created_by, start_date')
@@ -425,14 +531,11 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
     }
 
     if (data.end_date) {
-      const newEndDate = new Date(data.end_date);
-      if (isNaN(newEndDate.getTime())) {
-        return { error: 'Fecha de término no válida.' };
+      const durationCheck = validateLobbyDuration(lobby.start_date, data.end_date);
+      if (!durationCheck.valid) {
+        return { error: durationCheck.error };
       }
-      if (new Date(lobby.start_date) >= newEndDate) {
-        return { error: 'La fecha de término debe ser posterior a la fecha de inicio.' };
-      }
-      updates.end_date = newEndDate.toISOString();
+      updates.end_date = durationCheck.endDate.toISOString();
     }
 
     const { error } = await supabaseAdmin
@@ -441,7 +544,7 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
       .eq('id', id);
 
     if (error) {
-      console.error("Error updating lobby:", error);
+      console.error('Error updating lobby:', error);
       return { error: 'Ocurrió un error al actualizar la sala.' };
     }
 
@@ -451,7 +554,7 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
       return { error: 'Debes iniciar sesión para modificar esta sala.' };
     }
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
-    console.error("Error in updateLobby:", errMsg);
+    console.error('Error in updateLobby:', errMsg);
     return { error: 'Ocurrió un error al actualizar la sala.' };
   }
 }
@@ -464,7 +567,6 @@ export async function deleteLobby(id: string) {
 
     const user = await requireAuth();
 
-    // Check ownership
     const { data: lobby, error: fetchError } = await supabaseAdmin
       .from('lobbies')
       .select('created_by')
@@ -485,7 +587,7 @@ export async function deleteLobby(id: string) {
       .eq('id', id);
 
     if (error) {
-      console.error("Error deleting lobby:", error);
+      console.error('Error deleting lobby:', error);
       return { error: 'Ocurrió un error al eliminar la sala.' };
     }
 
@@ -495,7 +597,7 @@ export async function deleteLobby(id: string) {
       return { error: 'Debes iniciar sesión para eliminar esta sala.' };
     }
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
-    console.error("Error in deleteLobby:", errMsg);
+    console.error('Error in deleteLobby:', errMsg);
     return { error: 'Ocurrió un error al eliminar la sala.' };
   }
 }

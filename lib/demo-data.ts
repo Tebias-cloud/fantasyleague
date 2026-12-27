@@ -2,6 +2,8 @@ import {
   createSeededRandom,
   generateDeterministicHistory,
   getTierFromAbsoluteLP,
+  type DateSlot,
+  type SimulatedHistoryPoint,
 } from '@/lib/agent-simulator';
 import type { LeagueInfo, MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
 
@@ -38,7 +40,8 @@ export interface DemoLeaderboardPlayer {
   wins: number;
   losses: number;
   winrate: number;
-  history: { date: string; lp: number }[];
+  joined_at?: string;
+  history: SimulatedHistoryPoint[];
 }
 
 interface DemoPlayerSeed {
@@ -51,6 +54,8 @@ interface DemoPlayerSeed {
   seed: number;
   champions: string[];
   role: 'TOP' | 'JUNGLE' | 'MID' | 'ADC' | 'SUPPORT';
+  /** Number of days after lobby start when this player joined (0 = Day 1). */
+  joinDayOffset?: number;
 }
 
 const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
@@ -64,6 +69,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 1011,
     champions: ['Ahri', 'Orianna', 'Sylas', 'Azir', 'Viktor'],
     role: 'MID',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-valkyrie-na1',
@@ -75,6 +81,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 2022,
     champions: ['Jinx', 'Kaisa', 'Ezreal', 'Caitlyn', 'Jhin'],
     role: 'ADC',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-shadowstep-kr',
@@ -86,6 +93,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 3033,
     champions: ['LeeSin', 'Viego', 'Graves', 'LeeSin', 'Viego'],
     role: 'JUNGLE',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-ironwall-euw',
@@ -97,6 +105,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 4044,
     champions: ['Aatrox', 'Gnar', 'Renekton', 'Darius', 'Aatrox'],
     role: 'TOP',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-lumina-las',
@@ -108,6 +117,8 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 5055,
     champions: ['Thresh', 'Nautilus', 'Lulu', 'Thresh', 'Lux'],
     role: 'SUPPORT',
+    // Joined 4 days after lobby start — demonstrates staggered join curve starting at 0
+    joinDayOffset: 4,
   },
   {
     puuid: 'demo-puuid-zedology-na1',
@@ -119,6 +130,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 6066,
     champions: ['Zed', 'Yasuo', 'Sylas', 'Zed', 'Ahri'],
     role: 'MID',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-riftpulse-br1',
@@ -130,17 +142,20 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     seed: 7077,
     champions: ['Lucian', 'Ezreal', 'Jinx', 'Caitlyn', 'Kaisa'],
     role: 'ADC',
+    // Joined 6 days after lobby start
+    joinDayOffset: 6,
   },
   {
     puuid: 'demo-puuid-frostbite-euw',
     game_name: 'FrostbiteJG',
     tag_line: 'EUW',
     profile_icon_id: 28,
-    start_absolute_lp: 1490,
+    start_absolute_lp: 1320,
     trend: 'tilted',
     seed: 8088,
     champions: ['Graves', 'Viego', 'LeeSin', 'Graves', 'LeeSin'],
     role: 'JUNGLE',
+    joinDayOffset: 0,
   },
 ];
 
@@ -155,6 +170,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     seed: 9101,
     champions: ['Orianna', 'Ahri', 'Viktor', 'Azir', 'Sylas'],
     role: 'MID',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-cordillera-las',
@@ -166,6 +182,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     seed: 9202,
     champions: ['Aatrox', 'Darius', 'Renekton', 'Gnar', 'Aatrox'],
     role: 'TOP',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-matecito-las',
@@ -177,6 +194,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     seed: 9303,
     champions: ['Jinx', 'Caitlyn', 'Ezreal', 'Jhin', 'Kaisa'],
     role: 'ADC',
+    joinDayOffset: 0,
   },
   {
     puuid: 'demo-puuid-surwind-las',
@@ -188,6 +206,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     seed: 9404,
     champions: ['Thresh', 'Lulu', 'Nautilus', 'Lux', 'Thresh'],
     role: 'SUPPORT',
+    joinDayOffset: 4,
   },
   {
     puuid: 'demo-puuid-tiltedbaron-las',
@@ -199,6 +218,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     seed: 9505,
     champions: ['Yasuo', 'Zed', 'LeeSin', 'Yasuo', 'Viego'],
     role: 'JUNGLE',
+    joinDayOffset: 0,
   },
 ];
 
@@ -247,26 +267,34 @@ function hashString(input: string): number {
   return hash >>> 0;
 }
 
-function getRecentDateLabels(days: number): string[] {
-  const labels: string[] = [];
-  const now = new Date();
+function getRecentDateSlots(days: number): DateSlot[] {
+  const slots: DateSlot[] = [];
+  const todayUtcMidnight = new Date();
+  todayUtcMidnight.setUTCHours(12, 0, 0, 0);
+  const baseMs = todayUtcMidnight.getTime();
+
   for (let i = days - 1; i >= 0; i--) {
-    const d = new Date(now.getTime() - i * 24 * 60 * 60 * 1000);
-    labels.push(
-      d.toLocaleDateString('es-ES', {
+    const ts = baseMs - i * 24 * 60 * 60 * 1000;
+    const d = new Date(ts);
+    slots.push({
+      date: d.toLocaleDateString('es-ES', {
         month: 'short',
         day: 'numeric',
       }),
-    );
+      timestamp: ts,
+    });
   }
-  return labels;
+  return slots;
 }
 
-function buildDemoPlayer(seedConfig: DemoPlayerSeed, dateLabels: string[]): DemoLeaderboardPlayer {
+function buildDemoPlayer(seedConfig: DemoPlayerSeed, allSlots: DateSlot[]): DemoLeaderboardPlayer {
+  const offset = Math.min(Math.max(0, seedConfig.joinDayOffset ?? 0), Math.max(0, allSlots.length - 2));
+  const activeSlots = allSlots.slice(offset);
+
   const sim = generateDeterministicHistory({
     seed: seedConfig.seed,
     startAbsoluteLp: seedConfig.start_absolute_lp,
-    dateLabels,
+    dateSlots: activeSlots,
     trend: seedConfig.trend,
   });
 
@@ -286,6 +314,7 @@ function buildDemoPlayer(seedConfig: DemoPlayerSeed, dateLabels: string[]): Demo
     wins: sim.wins,
     losses: sim.losses,
     winrate: sim.winrate,
+    joined_at: activeSlots[0] ? new Date(activeSlots[0].timestamp).toISOString() : undefined,
     history: sim.history,
   };
 }
@@ -322,12 +351,12 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       end_date: new Date(now + 9 * dayMs).toISOString(),
       active: true,
       created_by: null,
-      plan_tier: 'pro',
+      plan_tier: 'free',
       settings: {
         onlyUnranked: false,
         maxPlayers: 10,
-        refreshCooldownMinutes: 15,
-        lastRefreshedAt: new Date(now - 6 * minuteMs).toISOString(),
+        refreshCooldownMinutes: 180,
+        lastRefreshedAt: new Date(now - 22 * minuteMs).toISOString(),
       },
     },
   ];
@@ -338,9 +367,9 @@ export function getDemoLobbyById(id: string): DemoLobbyRecord | null {
 }
 
 export function getDemoLobbyPlayers(lobbyId: string): DemoLeaderboardPlayer[] {
-  const dateLabels = getRecentDateLabels(12);
+  const dateSlots = getRecentDateSlots(12);
   const seeds = lobbyId === DEMO_LAS_LOBBY_ID ? LAS_TRYHARDS_PLAYERS : SHOWCASE_PLAYERS;
-  return seeds.map((s) => buildDemoPlayer(s, dateLabels));
+  return seeds.map((s) => buildDemoPlayer(s, dateSlots));
 }
 
 function findDemoPlayerSeedByPuuid(puuid: string): DemoPlayerSeed | undefined {
@@ -365,7 +394,7 @@ export function getDemoPlayerFullData(gameName: string, tagLine: string): League
   const preset = findDemoPlayerSeedByRiotId(cleanName, cleanTag);
 
   if (preset) {
-    const player = buildDemoPlayer(preset, getRecentDateLabels(12));
+    const player = buildDemoPlayer(preset, getRecentDateSlots(12));
     return {
       game_name: player.game_name,
       tag_line: player.tag_line,
@@ -461,7 +490,6 @@ export function getDemoPlayerMatches(puuid: string, tagLine: string = 'LAS'): Ma
     const builds = ROLE_ITEM_BUILDS[role];
     const items = builds[i % builds.length];
 
-    // Construct 10 unique participants (Team 1 + Team 2)
     const usedChamps = new Set<string>([championName]);
     const pickChampion = (): string => {
       for (let tries = 0; tries < 30; tries++) {

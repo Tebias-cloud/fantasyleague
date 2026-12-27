@@ -18,13 +18,29 @@ import {
   formatRemainingCooldownEs,
   type RefreshCooldownStatus,
 } from '@/lib/refresh-policy';
+import {
+  FALLBACK_DDRAGON_VERSION,
+  getChampionIconUrl,
+  getItemIconUrl,
+  getProfileIconUrl,
+} from '@/lib/ddragon';
 
 // Caché global en memoria de iconos rotos para evitar parpadeos durante rediseños o renderizados del DOM
 const failedIconsCache = new Set<string>();
 
 // Componente seguro que memoriza el origen de la imagen y evita parpadeos en re-renders
-const SafeProfileIcon = memo(function SafeProfileIcon({ iconId, alt, className }: { iconId: number; alt: string; className?: string }) {
-  const primaryUrl = `https://ddragon.leagueoflegends.com/cdn/14.3.1/img/profileicon/${iconId}.png`;
+const SafeProfileIcon = memo(function SafeProfileIcon({
+  iconId,
+  alt,
+  className,
+  ddragonVersion,
+}: {
+  iconId: number;
+  alt: string;
+  className?: string;
+  ddragonVersion: string;
+}) {
+  const primaryUrl = getProfileIconUrl(ddragonVersion, iconId);
   const fallbackUrl = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/0.jpg';
   
   const [src, setSrc] = useState<string>(() => {
@@ -59,7 +75,15 @@ export interface LeaderboardPlayer {
   wins: number;
   losses: number;
   winrate: number;
-  history: { date: string; lp: number }[];
+  joined_at?: string;
+  history: {
+    date: string;
+    timestamp?: number;
+    lp: number;
+    wins?: number;
+    losses?: number;
+    netWins?: number;
+  }[];
 }
 
 interface LeaderboardTableProps {
@@ -69,6 +93,7 @@ interface LeaderboardTableProps {
   globalDemoActive?: boolean;
   initialPlayers?: LeaderboardPlayer[];
   initialRefreshStatus?: RefreshCooldownStatus;
+  ddragonVersion?: string;
 }
 
 export default function LeaderboardTable({
@@ -78,6 +103,7 @@ export default function LeaderboardTable({
   globalDemoActive = false,
   initialPlayers,
   initialRefreshStatus,
+  ddragonVersion = FALLBACK_DDRAGON_VERSION,
 }: LeaderboardTableProps) {
   const [players, setPlayers] = useState<LeaderboardPlayer[]>(() => initialPlayers ?? []);
   const [expandedPlayer, setExpandedPlayer] = useState<string | null>(null);
@@ -411,11 +437,6 @@ export default function LeaderboardTable({
               {refreshStatus && (
                 <span className="inline-flex items-center gap-1 bg-slate-900/50 border border-slate-800/80 rounded-lg px-2.5 py-1 text-slate-400">
                   Cooldown de sala: <strong className="text-slate-200">{formatCooldownPolicyEs(refreshStatus.cooldownMinutes)}</strong>
-                  {refreshStatus.planTier === 'pro' && (
-                    <span className="ml-1 text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/30 text-emerald-300">
-                      Pro
-                    </span>
-                  )}
                 </span>
               )}
             </div>
@@ -453,7 +474,9 @@ export default function LeaderboardTable({
         </div>
 
         {/* Global Chart */}
-        {sortedPlayers.length > 0 && <GlobalChart players={sortedPlayers} />}
+        {sortedPlayers.length > 0 && (
+          <GlobalChart players={sortedPlayers} ddragonVersion={ddragonVersion} />
+        )}
 
         {/* Leaderboard Table / Cards */}
         <div className="space-y-2">
@@ -546,6 +569,7 @@ export default function LeaderboardTable({
                           iconId={player.profile_icon_id || 0}
                           alt={player.game_name}
                           className="w-full h-full object-cover"
+                          ddragonVersion={ddragonVersion}
                         />
                       </div>
                       
@@ -750,12 +774,12 @@ export default function LeaderboardTable({
                                       {/* Champion Icon redondo */}
                                       <div className="relative w-12 h-12 rounded-full overflow-hidden border-2 border-slate-800 shrink-0">
                                         <img
-                                          src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/${m.championName}.png`}
+                                          src={getChampionIconUrl(ddragonVersion, m.championName)}
                                           alt={m.championName}
-                                          className="w-full h-full object-coverScale"
+                                          className="w-full h-full object-cover"
                                           onError={(e) => {
                                             e.currentTarget.onerror = null;
-                                            e.currentTarget.src = "https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/Aatrox.png";
+                                            e.currentTarget.src = getChampionIconUrl(ddragonVersion, 'Aatrox');
                                           }}
                                         />
                                       </div>
@@ -799,7 +823,7 @@ export default function LeaderboardTable({
                                               ${isTrinket ? 'ml-2 border-emerald-900/40' : ''}`}
                                           >
                                             <img
-                                              src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/item/${item}.png`}
+                                              src={getItemIconUrl(ddragonVersion, item)}
                                               alt={`Item ${item}`}
                                               className="w-full h-full object-cover"
                                             />
@@ -818,12 +842,12 @@ export default function LeaderboardTable({
                                       {team1.map((p: ParticipantMatchInfo, idx: number) => (
                                         <div key={idx} className="flex items-center gap-1.5 truncate max-w-[130px]">
                                           <img
-                                            src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/${p.championName}.png`}
+                                            src={getChampionIconUrl(ddragonVersion, p.championName)}
                                             alt={p.championName}
                                             className="w-3.5 h-3.5 rounded border border-slate-800 shrink-0"
                                             onError={(e) => {
                                               e.currentTarget.onerror = null;
-                                              e.currentTarget.src = "https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/Aatrox.png";
+                                              e.currentTarget.src = getChampionIconUrl(ddragonVersion, 'Aatrox');
                                             }}
                                           />
                                           <span className={`truncate ${p.isCurrent ? 'font-black text-emerald-400' : 'text-slate-500'}`}>
@@ -838,12 +862,12 @@ export default function LeaderboardTable({
                                       {team2.map((p: ParticipantMatchInfo, idx: number) => (
                                         <div key={idx} className="flex items-center gap-1.5 truncate max-w-[130px]">
                                           <img
-                                            src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/${p.championName}.png`}
+                                            src={getChampionIconUrl(ddragonVersion, p.championName)}
                                             alt={p.championName}
                                             className="w-3.5 h-3.5 rounded border border-slate-800 shrink-0"
                                             onError={(e) => {
                                               e.currentTarget.onerror = null;
-                                              e.currentTarget.src = "https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/Aatrox.png";
+                                              e.currentTarget.src = getChampionIconUrl(ddragonVersion, 'Aatrox');
                                             }}
                                           />
                                           <span className={`truncate ${p.isCurrent ? 'font-black text-emerald-400' : 'text-slate-500'}`}>

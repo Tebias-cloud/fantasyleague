@@ -8,8 +8,8 @@ import Footer from "@/components/Footer";
 const inter = Inter({ subsets: ["latin"] });
 
 export const metadata: Metadata = {
-  title: "LoL Fantasy League",
-  description: "Compite con tus amigos para ver quién sube más ELO en League of Legends.",
+  title: "SoloQ Race — League of Legends Standings",
+  description: "Compite gratis con tus amigos para ver quién sube más ELO en SoloQ de League of Legends.",
 };
 
 export default function RootLayout({
@@ -19,7 +19,7 @@ export default function RootLayout({
 }>) {
   return (
     <html lang="es" className="dark">
-      <body className={`${inter.className} bg-slate-950 text-slate-50 antialiased min-h-screen flex flex-col`}>
+      <body className={`${inter.className} bg-[#090B10] text-slate-100 antialiased min-h-screen flex flex-col`}>
         <DemoBanner />
         <AuthHeader />
         <div className="flex-1 flex flex-col">
