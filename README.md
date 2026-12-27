@@ -1,6 +1,6 @@
-# LoL Fantasy League & Standings Tracker
+# SoloQ Race — League of Legends Standings Tracker
 
-Plataforma full-stack construida con **Next.js 16 (React 19)**, **Supabase (PostgreSQL con RLS)** y la **API oficial de Riot Games**. Permite crear salas de competición personalizadas (lobbies) para monitorear, comparar y rankear la evolución de Puntos de Liga (LP) y estadísticas de invocadores en tiempo real.
+Plataforma comunitaria 100% gratuita construida con **Next.js 16 (React 19)**, **Supabase (PostgreSQL con RLS)** y la **API oficial de Riot Games**. Permite crear salas de competición personalizadas (lobbies) para monitorear, comparar y rankear la evolución de Puntos de Liga (LP), balance W/L y estadísticas de invocadores en SoloQ.
 
 ---
 
@@ -42,7 +42,7 @@ La persistencia en PostgreSQL reside en `supabase/migrations/`:
   * Soporte multi-servidor (`players.platform`).
   * Baseline inmutable y prevención de reseteo (`joined_at`, `active`, `left_at`, `start_tier`, `start_division`, `start_lp`).
   * Watermark incremental (`last_match_at`) y tablas auditables para Match-V5 (`lobby_player_matches` y `lobby_player_stats`).
-  * Constraints de duración (`chk_lobbies_min_duration`, `chk_lobbies_max_duration`) y compatibilidad SaaS (`plan_tier`).
+  * Constraints de duración (`chk_lobbies_min_duration` 7 días, `chk_lobbies_max_duration` 90 días).
 
 ---
 

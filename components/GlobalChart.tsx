@@ -3,7 +3,7 @@
 /* External profile icons use dynamic URLs and native fallback handling. */
 /* eslint-disable @next/next/no-img-element */
 
-import React, { useMemo, useState, useEffect } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   LineChart,
   Line,
@@ -12,73 +12,128 @@ import {
   CartesianGrid,
   Tooltip,
   ResponsiveContainer,
-  Legend
+  ReferenceLine,
+  ReferenceArea,
 } from 'recharts';
+import { TrendingUp, Layers, Scale, X } from 'lucide-react';
+import { FALLBACK_DDRAGON_VERSION, getProfileIconUrl } from '@/lib/ddragon';
+import { buildCompressedEloScale } from '@/lib/elo-scale';
 
-// Convertir LP Absoluto a Rango/División de LoL legible y en español
-const absoluteLPToRank = (value: number) => {
-  if (value >= 2800) {
-    const lp = value - 2800;
-    if (lp >= 1000) return `CHALLENGER ${lp} LP`;
-    if (lp >= 500) return `GRANDMASTER ${lp} LP`;
-    return `MASTER ${lp} LP`;
+type ChartMode = 'delta' | 'wl' | 'elo';
+type SelectionMode = 'top4' | 'all' | 'custom';
+type TimeRangeDays = 0 | 7 | 3;
+
+const TIME_RANGE_OPTIONS: Array<{ value: TimeRangeDays; label: string }> = [
+  { value: 0, label: 'Todo' },
+  { value: 7, label: '7d' },
+  { value: 3, label: '3d' },
+];
+
+// Convertir LP Absoluto a Rango/División legible en español
+const absoluteLPToRank = (value: number): string => {
+  const rounded = Math.round(value);
+  if (rounded >= 2800) {
+    const lp = rounded - 2800;
+    if (lp >= 1000) return `Chall · ${lp} LP`;
+    if (lp >= 500) return `GM · ${lp} LP`;
+    return `Master · ${lp} LP`;
   }
   const tiers = [
-    { name: 'DIAMANTE', val: 2400 },
-    { name: 'ESMERALDA', val: 2000 },
-    { name: 'PLATINO', val: 1600 },
-    { name: 'ORO', val: 1200 },
-    { name: 'PLATA', val: 800 },
-    { name: 'BRONCE', val: 400 },
-    { name: 'HIERRO', val: 0 }
+    { name: 'Diamante', val: 2400 },
+    { name: 'Esmeralda', val: 2000 },
+    { name: 'Platino', val: 1600 },
+    { name: 'Oro', val: 1200 },
+    { name: 'Plata', val: 800 },
+    { name: 'Bronce', val: 400 },
+    { name: 'Hierro', val: 0 },
   ];
   for (const t of tiers) {
-    if (value >= t.val) {
-      const diff = value - t.val;
-      const divIdx = Math.floor(diff / 100);
+    if (rounded >= t.val) {
+      const diff = rounded - t.val;
+      const divIdx = Math.min(3, Math.floor(diff / 100));
       const lp = diff % 100;
       const divisions = ['IV', 'III', 'II', 'I'];
-      const division = divisions[divIdx] || 'IV';
-      return `${t.name} ${division} (${lp} LP)`;
+      return `${t.name} ${divisions[divIdx]} · ${lp} LP`;
     }
   }
-  return 'UNRANKED';
+  return 'Unranked';
 };
 
-// Formato ultra-corto para las etiquetas del Eje Y del gráfico
-const formatYAxisTick = (value: number) => {
-  if (value >= 2800) {
-    const lp = value - 2800;
-    if (lp >= 1000) return `CHALL ${lp}`;
+// Etiquetas limpias y espaciadas para el Eje Y en modo ELO Real
+const formatAbsoluteYAxisTick = (value: number): string => {
+  const rounded = Math.round(value);
+  if (rounded >= 2800) {
+    const lp = rounded - 2800;
+    if (lp >= 1000) {
+      const k = (lp / 1000).toFixed(lp % 1000 === 0 ? 0 : 1);
+      return `Chall ${k}k`;
+    }
     if (lp >= 500) return `GM ${lp}`;
-    return `MASTER ${lp > 0 ? lp : ''}`;
+    return lp > 0 ? `Master ${lp}` : 'Master';
   }
   const tiers = [
-    { name: 'DIA', val: 2400 },
-    { name: 'EME', val: 2000 },
-    { name: 'PLAT', val: 1600 },
-    { name: 'ORO', val: 1200 },
-    { name: 'PLATA', val: 800 },
-    { name: 'BRON', val: 400 },
-    { name: 'HIER', val: 0 }
+    { name: 'Dia', val: 2400 },
+    { name: 'Eme', val: 2000 },
+    { name: 'Plat', val: 1600 },
+    { name: 'Oro', val: 1200 },
+    { name: 'Plata', val: 800 },
+    { name: 'Bronce', val: 400 },
+    { name: 'Hierro', val: 0 },
   ];
   for (const t of tiers) {
-    if (value >= t.val) {
-      const diff = value - t.val;
-      const divIdx = Math.floor(diff / 100);
+    if (rounded >= t.val) {
+      const diff = rounded - t.val;
+      const divIdx = Math.min(3, Math.floor(diff / 100));
       const divisions = ['IV', 'III', 'II', 'I'];
-      const division = divisions[divIdx] || 'IV';
-      return `${t.name} ${division}`;
+      return `${t.name} ${divisions[divIdx]}`;
     }
   }
-  return 'UNR';
+  return 'Unr';
 };
+
+const formatDeltaYAxisTick = (value: number): string => {
+  const rounded = Math.round(value);
+  if (rounded > 0) return `+${rounded} LP`;
+  if (rounded < 0) return `${rounded} LP`;
+  return '0 LP';
+};
+
+const formatWlYAxisTick = (value: number): string => {
+  const rounded = Math.round(value);
+  if (rounded > 0) return `+${rounded}`;
+  return `${rounded}`;
+};
+
+const formatSignedLp = (value: number): string => {
+  const rounded = Math.round(value);
+  if (rounded > 0) return `+${rounded} LP`;
+  if (rounded < 0) return `${rounded} LP`;
+  return '0 LP';
+};
+
+const formatSignedNet = (value: number): string => {
+  const rounded = Math.round(value);
+  if (rounded > 0) return `+${rounded}`;
+  return `${rounded}`;
+};
+
+interface PlayerHistoryPoint {
+  date: string;
+  timestamp?: number;
+  lp: number;
+  wins?: number;
+  losses?: number;
+  netWins?: number;
+}
 
 interface Player {
   puuid: string;
   game_name: string;
+  tag_line?: string;
   profile_icon_id?: number | null;
-  history: { date: string, lp: number }[];
+  start_absolute_lp?: number;
+  current_absolute_lp?: number;
+  history: PlayerHistoryPoint[];
   delta?: number;
   wins?: number;
   losses?: number;
@@ -86,65 +141,36 @@ interface Player {
   division?: string;
 }
 
-// Helper para analizar y determinar racha, tilt o tryhard del invocador
-const getPlayerStatus = (player?: Player) => {
-  const history = player?.history || [];
-  const delta = player?.delta || 0;
-  
-  if (history.length >= 3) {
-    const len = history.length;
-    const last = history[len - 1].lp;
-    const prev = history[len - 2].lp;
-    const prev2 = history[len - 3].lp;
-
-    if (last > prev && prev > prev2) {
-      return {
-        label: 'RACHA 🔥',
-        style: 'bg-red-500/10 border-red-500/30 text-red-400',
-        desc: 'Subiendo de LP consistentemente en sus últimas partidas.'
-      };
-    } else if (last < prev && prev < prev2) {
-      return {
-        label: 'TILT ❄️',
-        style: 'bg-blue-500/10 border-blue-500/30 text-blue-400',
-        desc: 'En racha de derrotas en SoloQ. ¡Alguien que lo detenga!'
-      };
-    }
+const getPlayerBaselineLp = (player: Player): number => {
+  if (typeof player.start_absolute_lp === 'number' && Number.isFinite(player.start_absolute_lp)) {
+    return player.start_absolute_lp;
   }
-
-  if (delta >= 80) {
-    return {
-      label: 'TRYHARD 🧗',
-      style: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
-      desc: 'Gran subida acumulada de LP en este torneo.'
-    };
-  } else if (delta <= -80) {
-    return {
-      label: 'TILTEANDO 📉',
-      style: 'bg-amber-500/10 border-amber-500/30 text-amber-500',
-      desc: 'Ha perdido una cantidad preocupante de LPs en general.'
-    };
-  }
-
-  return null;
+  return player.history[0]?.lp ?? 0;
 };
 
-// Caché en memoria para evitar parpadeos (flickering) en componentes que se montan y desmontan continuamente (como tooltips de Recharts)
+// Caché en memoria para evitar parpadeos en iconos
 const failedIconsCache = new Set<string>();
 
-// Componente de imagen seguro que evita el parpadeo durante actualizaciones de estado de Recharts
-const SafeProfileIcon = React.memo(function SafeProfileIcon({ iconId, alt, className }: { iconId: number; alt: string; className?: string }) {
-  const primaryUrl = `https://ddragon.leagueoflegends.com/cdn/14.3.1/img/profileicon/${iconId}.png`;
-  const fallbackUrl = "https://ddragon.leagueoflegends.com/cdn/14.3.1/img/profileicon/0.png";
-  
-  const [src, setSrc] = useState(() => failedIconsCache.has(primaryUrl) ? fallbackUrl : primaryUrl);
+const SafeProfileIcon = React.memo(function SafeProfileIcon({
+  iconId,
+  alt,
+  className,
+  ddragonVersion,
+}: {
+  iconId: number;
+  alt: string;
+  className?: string;
+  ddragonVersion: string;
+}) {
+  const primaryUrl = getProfileIconUrl(ddragonVersion, iconId);
+  const fallbackUrl = getProfileIconUrl(ddragonVersion, 0);
 
-  useEffect(() => {
-    const currentUrl = `https://ddragon.leagueoflegends.com/cdn/14.3.1/img/profileicon/${iconId}.png`;
-    setSrc(failedIconsCache.has(currentUrl) ? fallbackUrl : currentUrl);
-  }, [iconId]);
+  const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const src =
+    failedIconsCache.has(primaryUrl) || failedUrl === primaryUrl
+      ? fallbackUrl
+      : primaryUrl;
 
-  // External dynamic URLs use the native image element to preserve the existing fallback behavior.
   return (
     <img
       src={src}
@@ -152,7 +178,7 @@ const SafeProfileIcon = React.memo(function SafeProfileIcon({ iconId, alt, class
       className={className}
       onError={() => {
         failedIconsCache.add(primaryUrl);
-        setSrc(fallbackUrl);
+        setFailedUrl(primaryUrl);
       }}
     />
   );
@@ -160,430 +186,746 @@ const SafeProfileIcon = React.memo(function SafeProfileIcon({ iconId, alt, class
 
 interface GlobalChartProps {
   players: Player[];
+  ddragonVersion?: string;
 }
 
-const COLORS = [
-  '#10b981', '#3b82f6', '#f59e0b', '#ef4444', '#8b5cf6', 
-  '#ec4899', '#06b6d4', '#84cc16', '#f97316', '#6366f1'
+// Paleta oscura coherente estilo esports (legible y sin neón chillón)
+const LINE_COLORS = [
+  '#D4AF5A', // Gold
+  '#38BDF8', // Sky
+  '#34D399', // Sage Emerald
+  '#A78BFA', // Soft Violet
+  '#FB7185', // Rose
+  '#F59E0B', // Warm Amber
+  '#2DD4BF', // Muted Teal
+  '#94A3B8', // Slate
+  '#60A5FA', // Cobalt
+  '#C084FC', // Orchid
 ];
 
-const GlobalChart = React.memo(function GlobalChart({ players }: GlobalChartProps) {
-  const [hoveredPlayer, setHoveredPlayer] = useState<string | null>(null);
-  const [hiddenPlayers, setHiddenPlayers] = useState<Set<string>>(new Set());
+function buildDeltaOrWlTicks(min: number, max: number, isWl: boolean): number[] {
+  const span = Math.max(1, max - min);
+  const stepCandidates = isWl
+    ? [1, 2, 3, 5, 10, 15, 20, 25]
+    : [25, 50, 100, 150, 200, 250, 500];
+  const step = stepCandidates.find((s) => span / s <= 6) ?? stepCandidates[stepCandidates.length - 1];
+  const start = Math.floor(min / step) * step;
+  const end = Math.ceil(max / step) * step;
+  const ticks: number[] = [];
+  for (let v = start; v <= end; v += step) {
+    ticks.push(v);
+  }
+  return ticks;
+}
 
-  // Estados de Filtros Avanzados
-  const [selectedLeague, setSelectedLeague] = useState<string>('ALL');
-  const [selectedDivision, setSelectedDivision] = useState<string>('ALL');
-  const [selectedDays, setSelectedDays] = useState<number>(0);
+/** Empty tooltip renderer so Recharts draws only the clean vertical crosshair without blocking curves. */
+function EmptyTooltip() {
+  return null;
+}
+
+const GlobalChart = React.memo(function GlobalChart({
+  players,
+  ddragonVersion = FALLBACK_DDRAGON_VERSION,
+}: GlobalChartProps) {
+  const [mode, setMode] = useState<ChartMode>('delta');
+  const [selectionMode, setSelectionMode] = useState<SelectionMode>('top4');
+  const [customSelected, setCustomSelected] = useState<Set<string>>(() => new Set());
+  const [selectedDays, setSelectedDays] = useState<TimeRangeDays>(0);
+
+  // Crosshair index on X-axis (updates pinned readout bar without dimming lines)
+  const [activeIndex, setActiveIndex] = useState<number | null>(null);
+
+  // Intentional focus ONLY via legend chip hover or direct click on a series
+  const [hoveredChip, setHoveredChip] = useState<string | null>(null);
+  const [pinnedPlayer, setPinnedPlayer] = useState<string | null>(null);
+
+  // Mapa estable de color por jugador
+  const playerColorMap = useMemo(() => {
+    const map = new Map<string, string>();
+    players.forEach((p, idx) => {
+      map.set(p.game_name, LINE_COLORS[idx % LINE_COLORS.length]);
+    });
+    return map;
+  }, [players]);
+
+  // 1. Jugadores visibles (Top 4 por defecto, Todos o selección personalizada)
+  const visibleNames = useMemo(() => {
+    if (selectionMode === 'all') {
+      return new Set(players.map((p) => p.game_name));
+    }
+    if (selectionMode === 'top4') {
+      return new Set(players.slice(0, 4).map((p) => p.game_name));
+    }
+    const validSet = new Set(players.map((p) => p.game_name));
+    const next = new Set<string>();
+    customSelected.forEach((name) => {
+      if (validSet.has(name)) next.add(name);
+    });
+    return next;
+  }, [players, selectionMode, customSelected]);
+
+  const visiblePlayers = useMemo(
+    () => players.filter((p) => visibleNames.has(p.game_name)),
+    [players, visibleNames],
+  );
+
+  const focusedPlayer = useMemo(() => {
+    const candidate = hoveredChip ?? pinnedPlayer;
+    return candidate && visibleNames.has(candidate) ? candidate : null;
+  }, [hoveredChip, pinnedPlayer, visibleNames]);
 
   const togglePlayerVisibility = (playerName: string) => {
-    setHiddenPlayers(prev => {
-      const next = new Set(prev);
-      if (next.has(playerName)) {
-        next.delete(playerName);
-      } else {
-        next.add(playerName);
-      }
-      return next;
-    });
+    const next = new Set(visibleNames);
+    if (next.has(playerName)) {
+      next.delete(playerName);
+      if (pinnedPlayer === playerName) setPinnedPlayer(null);
+      if (hoveredChip === playerName) setHoveredChip(null);
+    } else {
+      next.add(playerName);
+    }
+    setSelectionMode('custom');
+    setCustomSelected(next);
   };
 
-  // 1. Filtrar invocadores por Liga y División
-  const filteredPlayers = useMemo(() => {
-    return players.filter(p => {
-      const tierMatch = selectedLeague === 'ALL' || p.tier?.toUpperCase() === selectedLeague.toUpperCase();
-      const isMasterPlus = ['MASTER', 'GRANDMASTER', 'CHALLENGER'].includes(p.tier?.toUpperCase() || '');
-      const divMatch = selectedDivision === 'ALL' || isMasterPlus || p.division?.toUpperCase() === selectedDivision.toUpperCase();
-      return tierMatch && divMatch;
-    });
-  }, [players, selectedLeague, selectedDivision]);
+  // 2. Línea de tiempo estrictamente cronológica (soporta ingresos escalonados)
+  const timelineDates = useMemo(() => {
+    const dateMeta = new Map<string, { timestamp: number; order: number }>();
+    let orderCounter = 0;
 
-  // 2. Calcular dinámicamente el min y max de LP absoluto considerando solo los jugadores visibles y el corte de días/actualizaciones
-  const { yMin, yMax } = useMemo(() => {
-    let min = Infinity;
-    let max = -Infinity;
-    
-    filteredPlayers.forEach(p => {
-      if (!hiddenPlayers.has(p.game_name)) {
-        let history = p.history || [];
-        if (selectedDays > 0 && history.length > selectedDays) {
-          history = history.slice(history.length - selectedDays);
+    const sourcePlayers = visiblePlayers.length > 0 ? players : visiblePlayers;
+    sourcePlayers.forEach((p) => {
+      p.history.forEach((h) => {
+        const existing = dateMeta.get(h.date);
+        const ts =
+          typeof h.timestamp === 'number' && Number.isFinite(h.timestamp)
+            ? h.timestamp
+            : Number.NaN;
+        if (!existing) {
+          dateMeta.set(h.date, { timestamp: ts, order: orderCounter++ });
+        } else if (Number.isNaN(existing.timestamp) && !Number.isNaN(ts)) {
+          existing.timestamp = ts;
         }
-        
-        history.forEach(h => {
-          if (h.lp < min) min = h.lp;
-          if (h.lp > max) max = h.lp;
-        });
-      }
+      });
     });
 
-    if (min === Infinity || max === -Infinity) {
-      return { yMin: 0, yMax: 3000 };
-    }
-
-    const padding = 50;
-    return {
-      yMin: Math.max(0, min - padding),
-      yMax: max + padding
-    };
-  }, [filteredPlayers, hiddenPlayers, selectedDays]);
-
-  const data = useMemo(() => {
-    const dateSet = new Set<string>();
-    filteredPlayers.forEach(p => {
-      p.history.forEach(h => dateSet.add(h.date));
-    });
-    
-    let dates = Array.from(dateSet);
-    dates.sort((a, b) => new Date(a).getTime() - new Date(b).getTime());
+    let dates = Array.from(dateMeta.entries())
+      .sort((a, b) => {
+        const tsA = a[1].timestamp;
+        const tsB = b[1].timestamp;
+        if (!Number.isNaN(tsA) && !Number.isNaN(tsB)) return tsA - tsB;
+        return a[1].order - b[1].order;
+      })
+      .map(([date]) => date);
 
     if (selectedDays > 0 && dates.length > selectedDays) {
       dates = dates.slice(dates.length - selectedDays);
     }
 
-    const playerHistoryMaps = filteredPlayers.map(p => ({
-      name: p.game_name,
-      map: new Map(p.history.map(h => [h.date, h.lp]))
-    }));
+    return dates;
+  }, [players, visiblePlayers, selectedDays]);
 
-    const chartData = dates.map(date => {
-      const dataPoint: Record<string, string | number> = { date };
-      playerHistoryMaps.forEach(p => {
-        const lp = p.map.get(date);
-        if (lp !== undefined) {
-          dataPoint[p.name] = lp;
-        }
-      });
-      return dataPoint;
+  // 3. Escala ELO Real comprimida sobre los jugadores visibles y ventana temporal activa
+  const eloScale = useMemo(() => {
+    if (mode !== 'elo') return null;
+    const activeDateSet = new Set(timelineDates);
+    const lpSeries = visiblePlayers.map((p) =>
+      p.history.filter((h) => activeDateSet.has(h.date)).map((h) => h.lp),
+    );
+    return buildCompressedEloScale(lpSeries);
+  }, [mode, visiblePlayers, timelineDates]);
+
+  // 4. Puntos del gráfico respetando null antes de la fecha de ingreso
+  const data = useMemo(() => {
+    const playerMaps = visiblePlayers.map((p) => {
+      const historyMap = new Map<string, PlayerHistoryPoint>();
+      p.history.forEach((h) => historyMap.set(h.date, h));
+      return {
+        name: p.game_name,
+        baseline: getPlayerBaselineLp(p),
+        map: historyMap,
+      };
     });
 
+    const chartData = timelineDates.map((date) => {
+      const point: Record<string, string | number | null> = { date };
+
+      playerMaps.forEach((p) => {
+        const snap = p.map.get(date);
+        if (snap) {
+          const absLp = snap.lp;
+          const deltaLp = absLp - p.baseline;
+          const wins = snap.wins ?? 0;
+          const losses = snap.losses ?? 0;
+          const netWins = snap.netWins ?? wins - losses;
+
+          point[p.name] =
+            mode === 'wl'
+              ? netWins
+              : mode === 'delta'
+                ? deltaLp
+                : eloScale
+                  ? eloScale.toY(absLp)
+                  : absLp;
+          point[`__abs_${p.name}`] = absLp;
+          point[`__delta_${p.name}`] = deltaLp;
+          point[`__wins_${p.name}`] = wins;
+          point[`__losses_${p.name}`] = losses;
+          point[`__net_${p.name}`] = netWins;
+        }
+      });
+
+      return point;
+    });
+
+    // Forward-fill solo después de que el jugador ingresó a la sala
     chartData.forEach((point, i) => {
-      filteredPlayers.forEach(p => {
-        if (point[p.game_name] === undefined && i > 0) {
+      if (i === 0) return;
+      visiblePlayers.forEach((p) => {
+        if (point[p.game_name] === undefined && chartData[i - 1][p.game_name] !== undefined) {
           point[p.game_name] = chartData[i - 1][p.game_name];
+          point[`__abs_${p.game_name}`] = chartData[i - 1][`__abs_${p.game_name}`];
+          point[`__delta_${p.game_name}`] = chartData[i - 1][`__delta_${p.game_name}`];
+          point[`__wins_${p.game_name}`] = chartData[i - 1][`__wins_${p.game_name}`];
+          point[`__losses_${p.game_name}`] = chartData[i - 1][`__losses_${p.game_name}`];
+          point[`__net_${p.game_name}`] = chartData[i - 1][`__net_${p.game_name}`];
         }
       });
     });
 
     return chartData;
-  }, [filteredPlayers, selectedDays]);
+  }, [timelineDates, visiblePlayers, mode, eloScale]);
 
-  interface TooltipPayloadItem {
-    name: string;
-    value: number;
-    color?: string;
-    payload?: Record<string, unknown>;
-  }
-
-  interface CustomTooltipProps {
-    active?: boolean;
-    payload?: TooltipPayloadItem[];
-    label?: string;
-  }
-
-  const CustomTooltip = ({ active, payload, label }: CustomTooltipProps) => {
-    if (active && payload && payload.length) {
-      // 1. Filtrar duplicados causados por StrictMode o re-renders
-      let filteredPayload = payload.filter((item, index: number, self: TooltipPayloadItem[]) => 
-        self.findIndex(t => t.name === item.name) === index
-      );
-
-      // 2. EXCLUIR los jugadores desactivados
-      filteredPayload = filteredPayload.filter((item: TooltipPayloadItem) => !hiddenPlayers.has(item.name));
-
-      if (filteredPayload.length === 0) return null;
-
-      // 3. Encontrar el item del payload que corresponde al jugador más cercano al cursor (hoveredPlayer)
-      const activeName = hoveredPlayer || filteredPayload[0].name;
-      const item = filteredPayload.find((x: TooltipPayloadItem) => x.name === activeName) || filteredPayload[0];
-      
-      const player = players.find(p => p.game_name === item.name);
-      if (!player) return null;
-      
-      const iconId = player.profile_icon_id;
-      const statusBadge = getPlayerStatus(player);
-
-      return (
-        <div className="bg-slate-950/95 border border-slate-800 rounded-xl p-3 shadow-2xl backdrop-blur-md min-w-[200px]">
-          <p className="text-[9px] font-black uppercase tracking-wider text-slate-500 mb-1.5">{label}</p>
-          <div className="flex items-center justify-between gap-5">
-            <div className="flex items-center gap-2">
-              <span className="w-1.5 h-1.5 rounded-full shrink-0" style={{ backgroundColor: item.color }} />
-              <div className="w-5 h-5 rounded-full overflow-hidden border border-slate-800 bg-slate-900 flex items-center justify-center shrink-0">
-                <SafeProfileIcon 
-                  iconId={iconId || 0}
-                  alt={item.name}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <span className="text-xs font-bold text-white flex items-center gap-1.5 min-w-0">
-                <span className="truncate">{item.name}</span>
-                {statusBadge && (
-                  <span 
-                    title={statusBadge.desc}
-                    className={`text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded border shrink-0 ${statusBadge.style}`}
-                  >
-                    {statusBadge.label}
-                  </span>
-                )}
-              </span>
-            </div>
-            <span className="text-xs font-black text-emerald-400 shrink-0">{absoluteLPToRank(item.value)}</span>
-          </div>
-        </div>
-      );
+  // 5. Dominio Y y ticks
+  const { yMin, yMax, yTicks } = useMemo(() => {
+    if (mode === 'elo' && eloScale) {
+      return {
+        yMin: eloScale.yMin,
+        yMax: eloScale.yMax,
+        yTicks: eloScale.scaledTicks,
+      };
     }
-    return null;
-  };
 
-  interface LegendEntry {
-    value?: string | number;
-    color?: string;
-    type?: string;
-  }
+    let min = Infinity;
+    let max = -Infinity;
 
-  const renderLegend = (props: { payload?: ReadonlyArray<LegendEntry> }) => {
-    const payload = props.payload || [];
-    
-    // Filtrar duplicados en la leyenda
-    const uniquePayload = payload.filter((entry: LegendEntry, index: number, self: ReadonlyArray<LegendEntry>) => 
-      self.findIndex(t => t.value === entry.value) === index
-    );
+    data.forEach((point) => {
+      visiblePlayers.forEach((p) => {
+        const val = point[p.game_name];
+        if (typeof val === 'number' && Number.isFinite(val)) {
+          if (val < min) min = val;
+          if (val > max) max = val;
+        }
+      });
+    });
 
-    return (
-      <ul className="flex flex-wrap justify-center gap-x-4 gap-y-2 mt-4 select-none">
-        {uniquePayload.map((entry: LegendEntry, index: number) => {
-          const entryVal = String(entry.value ?? '');
-          const player = players.find(p => p.game_name === entryVal);
-          const iconId = player?.profile_icon_id;
-          const isHovered = hoveredPlayer === entryVal;
-          const hasActiveHover = hoveredPlayer !== null;
-          const isHidden = hiddenPlayers.has(entryVal);
-          const statusBadge = getPlayerStatus(player);
+    if (min === Infinity || max === -Infinity) {
+      if (mode === 'wl') {
+        return { yMin: -4, yMax: 4, yTicks: [-4, -2, 0, 2, 4] };
+      }
+      return { yMin: -100, yMax: 100, yTicks: [-100, -50, 0, 50, 100] };
+    }
 
-          return (
-            <li 
-              key={`item-${index}`} 
-              className={`flex items-center gap-1.5 text-xs font-bold transition-all duration-200 cursor-pointer
-                ${isHidden ? 'opacity-20 line-through scale-90 text-slate-500 hover:opacity-40' : 
-                  (isHovered ? 'text-white scale-105 opacity-100' : (hasActiveHover ? 'text-slate-600 opacity-25 scale-95' : 'text-slate-300 hover:text-white'))}`}
-              onMouseEnter={() => !isHidden && setHoveredPlayer(entryVal)}
-              onMouseLeave={() => setHoveredPlayer(null)}
-              onClick={() => {
-                togglePlayerVisibility(entryVal);
-                setHoveredPlayer(null); // Limpiar hover para evitar desfases visuales
-              }}
-            >
-              <span 
-                className="w-2 h-2 rounded-full transition-transform" 
-                style={{ backgroundColor: entry.color }}
-              />
-              <div className="w-5 h-5 rounded-full overflow-hidden border border-slate-850 bg-slate-950 flex items-center justify-center shrink-0">
-                <SafeProfileIcon 
-                  iconId={iconId || 0}
-                  alt={entryVal}
-                  className="w-full h-full object-cover"
-                />
-              </div>
-              <span className="text-[11px] font-bold flex items-center gap-1">
-                <span>{entryVal}</span>
-                {statusBadge && (
-                  <span 
-                    title={statusBadge.desc}
-                    className={`text-[9px] font-black uppercase tracking-widest px-1.5 py-0.5 rounded border ${statusBadge.style}`}
-                  >
-                    {statusBadge.label}
-                  </span>
-                )}
-              </span>
-            </li>
-          );
-        })}
-      </ul>
-    );
-  };
+    min = Math.min(min, 0);
+    max = Math.max(max, 0);
+
+    if (mode === 'wl') {
+      const pad = Math.max(1, Math.ceil((max - min) * 0.14));
+      const ticks = buildDeltaOrWlTicks(min - pad, max + pad, true);
+      return {
+        yMin: ticks[0] ?? min - pad,
+        yMax: ticks[ticks.length - 1] ?? max + pad,
+        yTicks: ticks,
+      };
+    }
+
+    const pad = Math.max(30, Math.round((max - min) * 0.12));
+    const ticks = buildDeltaOrWlTicks(min - pad, max + pad, false);
+    return {
+      yMin: ticks[0] ?? min - pad,
+      yMax: ticks[ticks.length - 1] ?? max + pad,
+      yTicks: ticks,
+    };
+  }, [mode, eloScale, data, visiblePlayers]);
+
+  // 6. Datos ordenados para la barra de lectura fija en cabecera
+  const readout = useMemo(() => {
+    if (data.length === 0 || visiblePlayers.length === 0) return null;
+    const isScrubbing = activeIndex !== null && activeIndex >= 0 && activeIndex < data.length;
+    const pointIndex = isScrubbing ? activeIndex : data.length - 1;
+    const point = data[pointIndex];
+    if (!point) return null;
+
+    const items = visiblePlayers
+      .map((p) => {
+        const plottedVal = point[p.game_name];
+        if (typeof plottedVal !== 'number' || !Number.isFinite(plottedVal)) return null;
+
+        const absLp = Number(point[`__abs_${p.game_name}`] ?? p.current_absolute_lp ?? 0);
+        const deltaLp = Number(point[`__delta_${p.game_name}`] ?? p.delta ?? 0);
+        const wins = Number(point[`__wins_${p.game_name}`] ?? p.wins ?? 0);
+        const losses = Number(point[`__losses_${p.game_name}`] ?? p.losses ?? 0);
+        const netWins = Number(point[`__net_${p.game_name}`] ?? wins - losses);
+
+        return {
+          puuid: p.puuid,
+          name: p.game_name,
+          color: playerColorMap.get(p.game_name) ?? LINE_COLORS[0],
+          sortValue: mode === 'wl' ? netWins : mode === 'delta' ? deltaLp : absLp,
+          absLp,
+          deltaLp,
+          wins,
+          losses,
+          netWins,
+        };
+      })
+      .filter((item): item is NonNullable<typeof item> => item !== null)
+      .sort((a, b) => b.sortValue - a.sortValue);
+
+    return {
+      dateLabel: String(point.date ?? ''),
+      isScrubbing,
+      items,
+    };
+  }, [data, visiblePlayers, activeIndex, playerColorMap, mode]);
 
   if (!players || players.length === 0) return null;
 
   return (
-    <div className="w-full bg-slate-900/50 border border-slate-800 rounded-3xl p-6 shadow-2xl backdrop-blur-sm mb-6">
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h3 className="text-xl font-black text-white tracking-tight">Progreso General</h3>
-          <p className="text-sm font-bold text-slate-500 uppercase tracking-widest mt-1">Evolución de LP Absoluto</p>
+    <section className="w-full bg-[#10141D] border border-white/[0.08] rounded-2xl p-4 sm:p-6 shadow-[0_24px_64px_-28px_rgba(0,0,0,0.85)] mb-8 space-y-4">
+      {/* Header: Mode Segmented Control + Compact Time Range Pills */}
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-white/[0.06]">
+        <div className="flex items-center gap-3 flex-wrap">
+          <h3 className="text-base sm:text-lg font-semibold text-white tracking-tight">
+            Progreso
+          </h3>
+          {mode === 'elo' && eloScale?.isCompressed && (
+            <span className="text-[11px] text-slate-400 bg-white/[0.04] border border-white/[0.07] px-2 py-0.5 rounded-md">
+              Tramos vacíos comprimidos
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {/* 3-Mode Segmented Control */}
+          <div
+            role="group"
+            aria-label="Modo de visualización del gráfico"
+            className="inline-flex items-center p-1 rounded-xl bg-[#0A0D13] border border-white/[0.08] gap-0.5"
+          >
+            <button
+              type="button"
+              onClick={() => {
+                setMode('delta');
+                setActiveIndex(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                mode === 'delta'
+                  ? 'bg-[#C89B3C] text-[#090B10]'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              LP Ganados
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('wl');
+                setActiveIndex(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                mode === 'wl'
+                  ? 'bg-[#C89B3C] text-[#090B10]'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Scale className="w-3.5 h-3.5" />
+              Balance W/L
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setMode('elo');
+                setActiveIndex(null);
+              }}
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+                mode === 'elo'
+                  ? 'bg-[#C89B3C] text-[#090B10]'
+                  : 'text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              <Layers className="w-3.5 h-3.5" />
+              ELO Real
+            </button>
+          </div>
+
+          {/* Time Range Pills (Todo · 7d · 3d) */}
+          <div
+            role="group"
+            aria-label="Rango temporal"
+            className="inline-flex items-center p-1 rounded-xl bg-[#0A0D13] border border-white/[0.08] gap-0.5"
+          >
+            {TIME_RANGE_OPTIONS.map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => {
+                  setSelectedDays(opt.value);
+                  setActiveIndex(null);
+                }}
+                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                  selectedDays === opt.value
+                    ? 'bg-white/[0.09] text-white'
+                    : 'text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </div>
       </div>
 
-      {/* Barra de Filtros Avanzados */}
-      <div className="flex flex-wrap items-center gap-4 p-4 bg-slate-950/40 border border-slate-800/60 rounded-2xl mb-6 text-xs font-bold text-slate-400 backdrop-blur-md">
-        
-        {/* Filtro Ligas */}
-        <div className="flex flex-col gap-1.5 min-w-[140px] flex-1">
-          <label className="text-[9px] font-black uppercase tracking-widest text-slate-500">🏆 Liga / Rango</label>
-          <select 
-            value={selectedLeague}
-            onChange={(e) => {
-              setSelectedLeague(e.target.value);
-              setHoveredPlayer(null);
-            }}
-            className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 text-white font-bold outline-none cursor-pointer focus:border-emerald-500/40 transition-colors"
-          >
-            <option value="ALL">TODAS LAS LIGAS</option>
-            <option value="CHALLENGER">CHALLENGER</option>
-            <option value="GRANDMASTER">GRANDMASTER</option>
-            <option value="MASTER">MASTER</option>
-            <option value="DIAMOND">DIAMANTE</option>
-            <option value="EMERALD">ESMERALDA</option>
-            <option value="PLATINUM">PLATINO</option>
-            <option value="GOLD">ORO</option>
-            <option value="SILVER">PLATA</option>
-            <option value="BRONZE">BRONCE</option>
-            <option value="IRON">HIERRO</option>
-          </select>
+      {/* Pinned Readout Bar (fixed top bar synced with vertical crosshair — never blocks lines) */}
+      {readout && (
+        <div className="min-h-[68px] rounded-xl bg-[#0A0D13] border border-white/[0.06] px-3.5 py-2.5 flex flex-col justify-center gap-2">
+          <div className="flex items-center justify-between gap-2 text-[11px]">
+            <div className="flex items-center gap-2 text-slate-400 tabular-nums">
+              <span
+                className={`w-1.5 h-1.5 rounded-full ${
+                  readout.isScrubbing ? 'bg-[#D4AF5A]' : 'bg-slate-600'
+                }`}
+              />
+              <span className="font-medium text-slate-200">{readout.dateLabel}</span>
+              <span className="text-slate-500">
+                {readout.isScrubbing ? '· Lectura en punto' : '· Último registro'}
+              </span>
+            </div>
+
+            {pinnedPlayer && (
+              <button
+                type="button"
+                onClick={() => setPinnedPlayer(null)}
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#D4AF5A] bg-[#C89B3C]/12 border border-[#C89B3C]/30 px-2 py-0.5 rounded-md hover:bg-[#C89B3C]/20 transition-colors cursor-pointer"
+              >
+                Enfocando: {pinnedPlayer}
+                <X className="w-3 h-3" />
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs tabular-nums">
+            {readout.items.map((item) => {
+              const isFocused = focusedPlayer === item.name;
+              const isMuted = focusedPlayer !== null && !isFocused;
+              const isPositive = mode === 'wl' ? item.netWins >= 0 : item.deltaLp >= 0;
+
+              return (
+                <div
+                  key={item.puuid}
+                  className={`inline-flex items-center gap-1.5 transition-opacity ${
+                    isMuted ? 'opacity-35' : 'opacity-100'
+                  }`}
+                >
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: item.color }}
+                  />
+                  <span className="font-medium text-slate-200">{item.name}</span>
+
+                  {mode === 'wl' ? (
+                    <>
+                      <span
+                        className={`font-semibold ${
+                          isPositive ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {formatSignedNet(item.netWins)}
+                      </span>
+                      <span className="text-[11px] text-slate-500">
+                        ({item.wins}W-{item.losses}L)
+                      </span>
+                    </>
+                  ) : mode === 'elo' ? (
+                    <>
+                      <span className="font-semibold text-white">
+                        {absoluteLPToRank(item.absLp)}
+                      </span>
+                      <span
+                        className={`text-[11px] ${
+                          isPositive ? 'text-emerald-300/90' : 'text-rose-300/90'
+                        }`}
+                      >
+                        ({formatSignedLp(item.deltaLp)})
+                      </span>
+                    </>
+                  ) : (
+                    <>
+                      <span
+                        className={`font-semibold ${
+                          isPositive ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {formatSignedLp(item.deltaLp)}
+                      </span>
+                      <span className="text-[11px] text-slate-500 hidden sm:inline">
+                        · {absoluteLPToRank(item.absLp)}
+                      </span>
+                    </>
+                  )}
+                </div>
+              );
+            })}
+          </div>
         </div>
+      )}
 
-        {/* Filtro Divisiones */}
-        <div className="flex flex-col gap-1.5 min-w-[110px] flex-1">
-          <label className="text-[9px] font-black uppercase tracking-widest text-slate-500">⭐ División</label>
-          <select 
-            value={selectedDivision}
-            onChange={(e) => {
-              setSelectedDivision(e.target.value);
-              setHoveredPlayer(null);
-            }}
-            className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 text-white font-bold outline-none cursor-pointer focus:border-emerald-500/40 transition-colors"
+      {/* Chart Canvas */}
+      {visiblePlayers.length === 0 ? (
+        <div className="h-[300px] sm:h-[360px] w-full flex flex-col items-center justify-center border border-dashed border-white/[0.08] bg-[#0A0D13]/50 rounded-xl px-4 gap-3 text-center">
+          <span className="text-slate-400 font-medium text-sm">
+            Activa al menos un invocador para ver su progreso.
+          </span>
+          <button
+            type="button"
+            onClick={() => setSelectionMode('top4')}
+            className="text-xs font-semibold text-[#D4AF5A] hover:text-[#E5C67A] bg-[#C89B3C]/10 border border-[#C89B3C]/25 px-3.5 py-2 rounded-lg transition-colors cursor-pointer"
           >
-            <option value="ALL">TODAS</option>
-            <option value="I">DIVISIÓN I</option>
-            <option value="II">DIVISIÓN II</option>
-            <option value="III">DIVISIÓN III</option>
-            <option value="IV">DIVISIÓN IV</option>
-          </select>
-        </div>
-
-        {/* Filtro Rango de Tiempo (Días) */}
-        <div className="flex flex-col gap-1.5 min-w-[145px] flex-1">
-          <label className="text-[9px] font-black uppercase tracking-widest text-slate-500">📅 Rango Temporal</label>
-          <select 
-            value={selectedDays}
-            onChange={(e) => {
-              setSelectedDays(Number(e.target.value));
-              setHoveredPlayer(null);
-            }}
-            className="bg-slate-900/90 border border-slate-800 rounded-xl px-3 py-2 text-white font-bold outline-none cursor-pointer focus:border-emerald-500/40 transition-colors"
-          >
-            <option value="0">TODO EL TORNEO</option>
-            <option value="3">ÚLTIMOS 3 DÍAS</option>
-            <option value="5">ÚLTIMOS 5 DÍAS</option>
-            <option value="7">ÚLTIMOS 7 DÍAS</option>
-          </select>
-        </div>
-
-      </div>
-
-      {filteredPlayers.length === 0 ? (
-        <div className="h-80 w-full flex flex-col items-center justify-center border border-dashed border-slate-800 bg-slate-950/20 rounded-3xl py-20 gap-3">
-          <span className="text-slate-500 font-bold text-sm text-center px-4">No hay invocadores registrados que coincidan con los filtros seleccionados.</span>
-          <button 
-            onClick={() => {
-              setSelectedLeague('ALL');
-              setSelectedDivision('ALL');
-              setSelectedDays(0);
-            }}
-            className="text-[10px] font-black uppercase tracking-widest text-emerald-400 hover:text-emerald-300 transition-colors bg-emerald-500/5 px-4 py-2 rounded-xl border border-emerald-500/10 hover:border-emerald-500/30"
-          >
-            Restablecer Filtros
+            Mostrar Top 4
           </button>
         </div>
       ) : data.length === 0 ? (
-        <div className="h-80 w-full flex flex-col items-center justify-center border border-dashed border-slate-800 bg-slate-950/20 rounded-3xl py-20 gap-3">
-          <span className="text-slate-500 font-bold text-sm text-center px-4">Aún no hay historial de progreso registrado.</span>
-          <span className="text-slate-600 text-xs text-center px-4">El gráfico aparecerá cuando se actualicen los LPs.</span>
+        <div className="h-[300px] sm:h-[360px] w-full flex flex-col items-center justify-center border border-dashed border-white/[0.08] bg-[#0A0D13]/50 rounded-xl px-4 gap-2 text-center">
+          <span className="text-slate-400 font-medium text-sm">
+            Aún no hay historial de progreso registrado.
+          </span>
         </div>
       ) : (
-        <div className="h-80 w-full">
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart 
-            data={data} 
-            margin={{ top: 5, right: 20, bottom: 5, left: 0 }}
-            onMouseMove={(state) => {
-              const activePayload = (state as { activePayload?: Array<{ name?: string; value?: number }>; chartY?: number })?.activePayload;
-              const chartY = (state as { chartY?: number })?.chartY;
-              if (activePayload && activePayload.length > 0 && chartY !== undefined) {
-                const payload = activePayload;
-                const plotHeight = 280; // Altura estimativa del plot
-                const topOffset = 15;
-                
-                // Porcentaje de la posición del ratón de arriba a abajo
-                const pct = Math.max(0, Math.min(1, (chartY - topOffset) / plotHeight));
-                
-                // Interpolar el LP bajo el cursor
-                const estimatedLP = yMax - pct * (yMax - yMin);
-                
-                let closest = payload[0].name || '';
-                let minDiff = Infinity;
-                
-                payload.forEach((item) => {
-                  if (item.value !== undefined) {
-                    const diff = Math.abs(item.value - estimatedLP);
-                    if (diff < minDiff) {
-                      minDiff = diff;
-                      closest = item.name || '';
-                    }
-                  }
-                });
-                
-                setHoveredPlayer(closest);
-              }
-            }}
-            onMouseLeave={() => setHoveredPlayer(null)}
+        <div className="h-[300px] sm:h-[360px] lg:h-[400px] w-full pt-1">
+          <ResponsiveContainer
+            width="100%"
+            height="100%"
+            initialDimension={{ width: 840, height: 360 }}
           >
-            <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" opacity={0.4} vertical={false} />
-            <XAxis 
-              dataKey="date" 
-              stroke="#94a3b8" 
-              fontSize={12} 
-              tickLine={false}
-              axisLine={false}
-            />
-            <YAxis 
-              stroke="#94a3b8" 
-              fontSize={10}
-              tickLine={false}
-              axisLine={false}
-              domain={[yMin, yMax]}
-              allowDataOverflow={true}
-              tickFormatter={formatYAxisTick}
-              width={75}
-            />
-            <Tooltip content={<CustomTooltip />} />
-            <Legend content={renderLegend} />
-            {filteredPlayers.map((p, i) => {
-              const isHidden = hiddenPlayers.has(p.game_name);
-              const isHovered = hoveredPlayer === p.game_name;
-              
-              return (
-                <Line 
-                  key={p.puuid}
-                  type="monotone" 
-                  dataKey={p.game_name} 
-                  name={p.game_name}
-                  stroke={COLORS[i % COLORS.length]} 
-                  strokeWidth={isHidden ? 1.0 : (isHovered ? 4.5 : 2.5)}
-                  strokeOpacity={isHidden ? 0.03 : (isHovered ? 1.0 : 0.65)}
-                  dot={!isHidden && isHovered ? { r: 5, strokeWidth: 1, strokeOpacity: 1, fillOpacity: 1 } : false}
-                  activeDot={!isHidden ? { r: 6 } : false} 
-                  connectNulls
-                  onMouseEnter={() => !isHidden && setHoveredPlayer(p.game_name)}
-                  onMouseLeave={() => setHoveredPlayer(null)}
+            <LineChart
+              data={data}
+              margin={{ top: 12, right: 16, bottom: 8, left: 4 }}
+              onMouseMove={(state) => {
+                const rawIdx = (state as { activeTooltipIndex?: number | string | null })
+                  ?.activeTooltipIndex;
+                const parsed =
+                  typeof rawIdx === 'number'
+                    ? rawIdx
+                    : typeof rawIdx === 'string' && rawIdx.trim() !== ''
+                      ? Number(rawIdx)
+                      : Number.NaN;
+                if (Number.isInteger(parsed) && parsed >= 0 && parsed < data.length) {
+                  setActiveIndex(parsed);
+                }
+              }}
+              onMouseLeave={() => setActiveIndex(null)}
+            >
+              <CartesianGrid
+                strokeDasharray="3 4"
+                stroke="rgba(255,255,255,0.055)"
+                vertical={false}
+              />
+
+              {mode === 'elo' &&
+                eloScale?.gaps.map((gap, idx) => (
+                  <ReferenceArea
+                    key={`gap-${idx}`}
+                    y1={gap.scaledStart}
+                    y2={gap.scaledEnd}
+                    fill="rgba(255,255,255,0.025)"
+                    stroke="rgba(255,255,255,0.07)"
+                    strokeDasharray="3 3"
+                  />
+                ))}
+
+              <XAxis
+                dataKey="date"
+                stroke="#64748B"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                tickMargin={10}
+                minTickGap={24}
+              />
+
+              <YAxis
+                stroke="#94A3B8"
+                fontSize={11}
+                tickLine={false}
+                axisLine={false}
+                domain={[yMin, yMax]}
+                ticks={yTicks}
+                tickFormatter={(val: number) => {
+                  if (mode === 'wl') return formatWlYAxisTick(val);
+                  if (mode === 'delta') return formatDeltaYAxisTick(val);
+                  return formatAbsoluteYAxisTick(eloScale ? eloScale.fromY(val) : val);
+                }}
+                width={mode === 'wl' ? 46 : mode === 'delta' ? 66 : 88}
+                tickMargin={10}
+              />
+
+              {(mode === 'delta' || mode === 'wl') && (
+                <ReferenceLine
+                  y={0}
+                  stroke="rgba(255,255,255,0.20)"
+                  strokeDasharray="4 4"
+                  strokeWidth={1.2}
                 />
-              );
-            })}
-          </LineChart>
-        </ResponsiveContainer>
-      </div>
+              )}
+
+              {/* Crosshair vertical limpio, sin caja flotante que tape las curvas */}
+              <Tooltip
+                content={<EmptyTooltip />}
+                cursor={{
+                  stroke: 'rgba(212,175,90,0.45)',
+                  strokeWidth: 1,
+                  strokeDasharray: '3 3',
+                }}
+              />
+
+              {visiblePlayers.map((p) => {
+                const color = playerColorMap.get(p.game_name) ?? LINE_COLORS[0];
+                const isFocused = focusedPlayer === p.game_name;
+                const hasFocus = focusedPlayer !== null;
+
+                return (
+                  <Line
+                    key={p.puuid}
+                    type="monotone"
+                    dataKey={p.game_name}
+                    name={p.game_name}
+                    stroke={color}
+                    strokeWidth={isFocused ? 3.2 : hasFocus ? 1.5 : 2.2}
+                    strokeOpacity={isFocused ? 1 : hasFocus ? 0.24 : 0.92}
+                    dot={false}
+                    activeDot={
+                      isFocused || !hasFocus
+                        ? { r: isFocused ? 5 : 3.8, strokeWidth: 2, stroke: '#090B10' }
+                        : false
+                    }
+                    connectNulls={false}
+                    isAnimationActive={false}
+                    style={{ cursor: 'pointer' }}
+                    onClick={() =>
+                      setPinnedPlayer((prev) => (prev === p.game_name ? null : p.game_name))
+                    }
+                  />
+                );
+              })}
+            </LineChart>
+          </ResponsiveContainer>
+        </div>
       )}
-    </div>
+
+      {/* Player Chips Legend + Top 4 / Todos */}
+      <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+          <span className="text-[11px] text-slate-500">
+            Pasa el cursor por un jugador para resaltar · Clic para mostrar u ocultar
+          </span>
+
+          {players.length > 4 && (
+            <div className="inline-flex items-center gap-1.5">
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectionMode('top4');
+                  setPinnedPlayer(null);
+                  setHoveredChip(null);
+                }}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  selectionMode === 'top4'
+                    ? 'bg-[#C89B3C]/15 border-[#C89B3C]/40 text-[#D4AF5A]'
+                    : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Top 4
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSelectionMode('all');
+                  setPinnedPlayer(null);
+                  setHoveredChip(null);
+                }}
+                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                  selectionMode === 'all'
+                    ? 'bg-[#C89B3C]/15 border-[#C89B3C]/40 text-[#D4AF5A]'
+                    : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                Todos ({players.length})
+              </button>
+            </div>
+          )}
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          {players.map((p) => {
+            const color = playerColorMap.get(p.game_name) ?? LINE_COLORS[0];
+            const isVisible = visibleNames.has(p.game_name);
+            const isFocused = focusedPlayer === p.game_name;
+            const hasFocus = focusedPlayer !== null;
+
+            const chipValue =
+              mode === 'wl' ? (p.wins ?? 0) - (p.losses ?? 0) : (p.delta ?? 0);
+            const isPositive = chipValue >= 0;
+
+            return (
+              <button
+                key={p.puuid}
+                type="button"
+                aria-pressed={isVisible}
+                onMouseEnter={() => isVisible && setHoveredChip(p.game_name)}
+                onMouseLeave={() => setHoveredChip(null)}
+                onClick={() => togglePlayerVisibility(p.game_name)}
+                className={`inline-flex items-center gap-2 rounded-lg px-2.5 py-1.5 text-xs border transition-all cursor-pointer select-none ${
+                  !isVisible
+                    ? 'bg-[#0A0D13]/60 border-white/[0.05] text-slate-500 opacity-45 hover:opacity-80'
+                    : isFocused
+                      ? 'bg-white/[0.08] border-white/[0.24] text-white'
+                      : hasFocus
+                        ? 'bg-[#0A0D13] border-white/[0.07] text-slate-400 opacity-55'
+                        : 'bg-[#0A0D13] border-white/[0.09] text-slate-200 hover:border-white/[0.18]'
+                }`}
+              >
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: isVisible ? color : '#475569' }}
+                />
+                <div className="w-4 h-4 rounded-full overflow-hidden border border-white/[0.1] bg-[#0A0D13] shrink-0">
+                  <SafeProfileIcon
+                    iconId={p.profile_icon_id || 0}
+                    alt={p.game_name}
+                    className="w-full h-full object-cover"
+                    ddragonVersion={ddragonVersion}
+                  />
+                </div>
+                <span className={`font-medium ${!isVisible ? 'line-through' : ''}`}>
+                  {p.game_name}
+                </span>
+                <span
+                  className={`text-[10px] font-semibold tabular-nums ${
+                    !isVisible
+                      ? 'text-slate-600'
+                      : isPositive
+                        ? 'text-emerald-300'
+                        : 'text-rose-300'
+                  }`}
+                >
+                  {chipValue > 0 ? `+${chipValue}` : chipValue}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      </div>
+    </section>
   );
 });
 

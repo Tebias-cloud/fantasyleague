@@ -1,16 +1,51 @@
 'use server';
 
 import { createClient } from '@supabase/supabase-js';
-import { getPlayerFullData, getPlayerRecentMatches, RiotApiError } from '@/lib/riot-api';
+import {
+  getPlayerFullData,
+  getPlayerRecentMatchesWithMeta,
+  type PlayerMatchesResult,
+  RiotApiError,
+} from '@/lib/riot-api';
 import { requireAuth } from '@/lib/auth';
+import { isDemoLobbyId } from '@/lib/demo-data';
+import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
+import {
+  evaluateRefreshCooldown,
+  formatCooldownPolicyEs,
+  formatRemainingCooldownEs,
+  type RefreshCooldownStatus,
+} from '@/lib/refresh-policy';
+import {
+  getCachedPlayerMatches,
+  invalidatePlayerMatchCache,
+  setCachedPlayerMatches,
+} from '@/lib/match-cache';
+import {
+  DEFAULT_RIOT_PLATFORM,
+  inferPlatformFromTag,
+  normalizePlatform,
+} from '@/lib/riot-regions';
 import { LobbySettings } from '@/types/database.types';
 
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder-service-role-key';
 const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
 
-export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLine: string) {
+// Prevent concurrent refresh requests for the same lobby from bypassing cooldown checks.
+const inFlightLobbyRefreshes = new Set<string>();
+
+export async function addPlayerToLobby(
+  lobbyId: string,
+  gameName: string,
+  tagLine: string,
+  platform?: string | null,
+) {
   try {
+    if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
     const user = await requireAuth();
 
     const trimmedGameName = (gameName || '').trim();
@@ -53,15 +88,14 @@ export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLin
       }
     }
 
-    // 3. Fetch full player data from Riot Games API
-    const player = await getPlayerFullData(trimmedGameName, trimmedTagLine);
+    // 3. Resolve explicit platform (player choice -> lobby default -> la2) and fetch from Riot Games API
+    const resolvedPlatform = normalizePlatform(
+      platform ?? settings.defaultPlatform,
+      DEFAULT_RIOT_PLATFORM,
+    );
+    const player = await getPlayerFullData(trimmedGameName, trimmedTagLine, resolvedPlatform);
 
-    // 4. Validate onlyUnranked setting if configured
-    if (settings.onlyUnranked && player.tier !== 'UNRANKED') {
-      return { error: 'Esta sala está configurada para aceptar únicamente jugadores Unranked.' };
-    }
-
-    // 5. Upsert en public.players
+    // 4. Upsert en public.players (persisting platform, with 42703 legacy fallback)
     const { error: playersError } = await supabaseAdmin
       .from('players')
       .upsert([{
@@ -69,9 +103,24 @@ export async function addPlayerToLobby(lobbyId: string, gameName: string, tagLin
         game_name: player.game_name,
         tag_line: player.tag_line,
         profile_icon_id: player.profile_icon_id,
+        platform: player.platform,
       }]);
 
-    if (playersError) throw playersError;
+    if (playersError) {
+      if (playersError.code === '42703') {
+        const { error: legacyPlayersError } = await supabaseAdmin
+          .from('players')
+          .upsert([{
+            puuid: player.puuid,
+            game_name: player.game_name,
+            tag_line: player.tag_line,
+            profile_icon_id: player.profile_icon_id,
+          }]);
+        if (legacyPlayersError) throw legacyPlayersError;
+      } else {
+        throw playersError;
+      }
+    }
 
     // 6. Insert en public.lobby_players
     const { error: lobbyPlayersError } = await supabaseAdmin
@@ -128,49 +177,138 @@ interface LobbyPlayerWithProfile {
   players: {
     game_name: string;
     tag_line: string;
+    platform?: string | null;
   } | {
     game_name: string;
     tag_line: string;
+    platform?: string | null;
   }[] | null;
 }
 
-export async function refreshLobbyPlayers(lobbyId: string) {
+export interface RefreshLobbyResult {
+  success?: boolean;
+  error?: string;
+  cooldownStatus?: RefreshCooldownStatus;
+}
+
+export async function refreshLobbyPlayers(lobbyId: string): Promise<RefreshLobbyResult> {
+  let lockAcquired = false;
   try {
+    if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
     const user = await requireAuth();
 
-    // Check ownership
-    const { data: lobby, error: lobbyFetchError } = await supabaseAdmin
+    // Check ownership, settings, and plan_tier (with graceful fallback if plan_tier is not migrated yet)
+    let createdBy: string | null = null;
+    let existingSettings: LobbySettings = {};
+    let planTier: string | null = 'free';
+
+    const { data: lobbyWithTier, error: lobbyFetchError } = await supabaseAdmin
       .from('lobbies')
-      .select('created_by')
+      .select('created_by, settings, plan_tier')
       .eq('id', lobbyId)
       .single();
 
-    if (lobbyFetchError || !lobby) {
+    if (lobbyFetchError && lobbyFetchError.code === '42703') {
+      const { data: legacyLobby, error: legacyError } = await supabaseAdmin
+        .from('lobbies')
+        .select('created_by, settings')
+        .eq('id', lobbyId)
+        .single();
+
+      if (legacyError || !legacyLobby) {
+        return { error: 'Sala no encontrada.' };
+      }
+      createdBy = legacyLobby.created_by;
+      existingSettings = (legacyLobby.settings || {}) as LobbySettings;
+    } else if (lobbyFetchError || !lobbyWithTier) {
       return { error: 'Sala no encontrada.' };
+    } else {
+      createdBy = lobbyWithTier.created_by;
+      existingSettings = (lobbyWithTier.settings || {}) as LobbySettings;
+      planTier = typeof lobbyWithTier.plan_tier === 'string' ? lobbyWithTier.plan_tier : 'free';
     }
 
-    if (!lobby.created_by || lobby.created_by !== user.id) {
+    if (!createdBy || createdBy !== user.id) {
       return { error: 'Solo el creador de la sala puede actualizar los datos de los jugadores.' };
     }
 
-    const { data: lobbyPlayers, error: fetchError } = await supabaseAdmin
+    if (inFlightLobbyRefreshes.has(lobbyId)) {
+      return { error: 'Ya hay una actualización en curso para esta sala. Espera unos segundos.' };
+    }
+
+    let typedLobbyPlayers: LobbyPlayerWithProfile[] = [];
+    const { data: lobbyPlayersWithPlatform, error: fetchError } = await supabaseAdmin
       .from('lobby_players')
-      .select('player_puuid, players(game_name, tag_line)')
+      .select('player_puuid, players(game_name, tag_line, platform)')
       .eq('lobby_id', lobbyId);
 
-    if (fetchError || !lobbyPlayers) throw fetchError;
+    if (fetchError && fetchError.code === '42703') {
+      const { data: legacyLobbyPlayers, error: legacyFetchError } = await supabaseAdmin
+        .from('lobby_players')
+        .select('player_puuid, players(game_name, tag_line)')
+        .eq('lobby_id', lobbyId);
+      if (legacyFetchError || !legacyLobbyPlayers) throw legacyFetchError;
+      typedLobbyPlayers = legacyLobbyPlayers as unknown as LobbyPlayerWithProfile[];
+    } else if (fetchError || !lobbyPlayersWithPlatform) {
+      throw fetchError;
+    } else {
+      typedLobbyPlayers = lobbyPlayersWithPlatform as unknown as LobbyPlayerWithProfile[];
+    }
 
-    const typedLobbyPlayers = lobbyPlayers as unknown as LobbyPlayerWithProfile[];
+    const puuids = typedLobbyPlayers.map((lp) => lp.player_puuid).filter(Boolean);
+
+    // Resolve persisted last refresh timestamp (settings JSONB, falling back to newest snapshot)
+    let lastRefreshedAt = existingSettings.lastRefreshedAt ?? null;
+    if (!lastRefreshedAt && puuids.length > 0) {
+      const { data: latestSnap } = await supabaseAdmin
+        .from('player_snapshots')
+        .select('created_at')
+        .in('player_puuid', puuids)
+        .order('created_at', { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (latestSnap?.created_at) {
+        lastRefreshedAt = latestSnap.created_at;
+      }
+    }
+
+    // Server-enforced per-lobby cooldown check before making ANY Riot API calls
+    const currentCooldown = evaluateRefreshCooldown({
+      planTier,
+      settings: existingSettings,
+      lastRefreshedAt,
+    });
+
+    if (!currentCooldown.canRefresh) {
+      return {
+        error: `Esta sala tiene un cooldown de ${formatCooldownPolicyEs(currentCooldown.cooldownMinutes)}. Podrás actualizar nuevamente en ${formatRemainingCooldownEs(currentCooldown.remainingSeconds)}.`,
+        cooldownStatus: currentCooldown,
+      };
+    }
+
+    inFlightLobbyRefreshes.add(lobbyId);
+    lockAcquired = true;
+
     const newSnapshots = [];
 
-    // Iterar secuencialmente para cuidar el Rate Limit (Development key limits)
+    // Iterar secuencialmente para cuidar el Rate Limit (Development/Production key limits)
     for (const lp of typedLobbyPlayers) {
       if (!lp.players) continue;
       const p = Array.isArray(lp.players) ? lp.players[0] : lp.players;
       if (!p) continue;
 
       try {
-        const data = await getPlayerFullData(p.game_name, p.tag_line);
+        const playerPlatform = p.platform
+          ? normalizePlatform(p.platform)
+          : existingSettings.defaultPlatform
+            ? normalizePlatform(existingSettings.defaultPlatform)
+            : inferPlatformFromTag(p.tag_line, DEFAULT_RIOT_PLATFORM);
+
+        const data = await getPlayerFullData(p.game_name, p.tag_line, playerPlatform);
         
         // Actualizar el perfil (por si cambió el ícono o el nombre de invocador)
         await supabaseAdmin
@@ -209,7 +347,31 @@ export async function refreshLobbyPlayers(lobbyId: string) {
       if (insertError) throw insertError;
     }
 
-    return { success: true };
+    const refreshedAt = new Date().toISOString();
+    const updatedSettings: LobbySettings = {
+      ...existingSettings,
+      lastRefreshedAt: refreshedAt,
+    };
+
+    const { error: settingsUpdateError } = await supabaseAdmin
+      .from('lobbies')
+      .update({ settings: updatedSettings })
+      .eq('id', lobbyId);
+
+    if (settingsUpdateError) {
+      console.error('Error persisting lastRefreshedAt in lobby settings:', settingsUpdateError);
+    }
+
+    // Invalidate server match cache for refreshed players so subsequent expansions pick up fresh games
+    invalidatePlayerMatchCache(puuids);
+
+    const updatedCooldown = evaluateRefreshCooldown({
+      planTier,
+      settings: updatedSettings,
+      lastRefreshedAt: refreshedAt,
+    });
+
+    return { success: true, cooldownStatus: updatedCooldown };
   } catch (error: unknown) {
     if (error instanceof Error && error.message.startsWith('UNAUTHORIZED')) {
       return { error: 'Debes iniciar sesión para actualizar los jugadores.' };
@@ -217,22 +379,55 @@ export async function refreshLobbyPlayers(lobbyId: string) {
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
     console.error('Error al actualizar jugadores:', errMsg);
     return { error: 'Ocurrió un error al actualizar los datos.' };
+  } finally {
+    if (lockAcquired) {
+      inFlightLobbyRefreshes.delete(lobbyId);
+    }
   }
 }
 
-export async function getPlayerMatchesAction(puuid: string) {
+export async function getPlayerMatchesAction(puuid: string): Promise<PlayerMatchesResult> {
   try {
-    const { data: player } = await supabaseAdmin
+    if (puuid.startsWith('demo-') || !hasConfiguredSupabaseAdmin()) {
+      return await getPlayerRecentMatchesWithMeta(puuid, 'LAS');
+    }
+
+    const cached = getCachedPlayerMatches(puuid);
+    if (cached) {
+      return cached;
+    }
+
+    let tagLine = 'LAS';
+    let platform: string | null = null;
+
+    const { data: playerWithPlatform, error: playerErr } = await supabaseAdmin
       .from('players')
-      .select('tag_line')
+      .select('tag_line, platform')
       .eq('puuid', puuid)
       .single();
 
-    const tagLine = player?.tag_line || 'LAS';
-    return await getPlayerRecentMatches(puuid, tagLine);
+    if (playerErr && playerErr.code === '42703') {
+      const { data: legacyPlayer } = await supabaseAdmin
+        .from('players')
+        .select('tag_line')
+        .eq('puuid', puuid)
+        .single();
+      tagLine = legacyPlayer?.tag_line || 'LAS';
+    } else if (playerWithPlatform) {
+      tagLine = playerWithPlatform.tag_line || 'LAS';
+      platform = playerWithPlatform.platform ?? null;
+    }
+
+    const result = await getPlayerRecentMatchesWithMeta(puuid, tagLine, platform);
+
+    if (result.matches.length > 0) {
+      setCachedPlayerMatches(puuid, result);
+    }
+
+    return result;
   } catch (error: unknown) {
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
     console.error(`Error in getPlayerMatchesAction for ${puuid}:`, errMsg);
-    return [];
+    return { matches: [], isDemo: false, reason: null };
   }
 }

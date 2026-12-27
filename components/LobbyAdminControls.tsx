@@ -19,16 +19,15 @@ export default function LobbyAdminControls({
   isOwner = false,
 }: LobbyAdminControlsProps) {
   const router = useRouter();
-  
+
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [isDeleteModalOpen, setIsDeleteModalOpen] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  
+
   const [updateError, setUpdateError] = useState<string | null>(null);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
   const [name, setName] = useState(initialName);
-  // Extract YYYY-MM-DD from ISO string for the input
   const [endDate, setEndDate] = useState(initialEndDate.split('T')[0]);
 
   const openEditModal = () => {
@@ -47,7 +46,7 @@ export default function LobbyAdminControls({
     e.preventDefault();
     setUpdateError(null);
     setIsSubmitting(true);
-    
+
     try {
       const result = await updateLobby(lobbyId, { name, end_date: new Date(endDate).toISOString() });
       if (result.error) {
@@ -68,14 +67,13 @@ export default function LobbyAdminControls({
   const handleDelete = async () => {
     setDeleteError(null);
     setIsSubmitting(true);
-    
+
     try {
       const result = await deleteLobby(lobbyId);
       if (result.error) {
         setDeleteError(result.error);
         setIsSubmitting(false);
       } else {
-        // Redirigir al inicio después de borrar
         router.push('/');
       }
     } catch (error: unknown) {
@@ -90,84 +88,94 @@ export default function LobbyAdminControls({
 
   return (
     <>
-      <div className="flex gap-2">
-        <button 
+      <div className="flex items-center gap-2 shrink-0">
+        <button
+          type="button"
           onClick={openEditModal}
-          className="flex items-center gap-2 px-4 py-2 bg-slate-800 hover:bg-slate-700 text-white text-sm font-bold rounded-xl transition-colors border border-slate-700 hover:border-slate-600 shadow-sm"
+          className="inline-flex items-center gap-2 px-3.5 py-2 bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 hover:text-white text-xs font-medium rounded-xl transition-colors border border-white/[0.08] hover:border-white/[0.16] cursor-pointer"
         >
-          <Edit2 className="w-4 h-4 text-emerald-400" />
+          <Edit2 className="w-3.5 h-3.5 text-[#D4AF5A]" />
           Editar
         </button>
-        <button 
+        <button
+          type="button"
           onClick={openDeleteModal}
-          className="flex items-center gap-2 px-4 py-2 bg-red-950/30 hover:bg-red-900/40 text-red-400 text-sm font-bold rounded-xl transition-colors border border-red-900/50 hover:border-red-800/50 shadow-sm"
+          className="inline-flex items-center gap-2 px-3.5 py-2 bg-rose-500/[0.08] hover:bg-rose-500/15 text-rose-300 text-xs font-medium rounded-xl transition-colors border border-rose-500/20 hover:border-rose-500/35 cursor-pointer"
         >
-          <Trash2 className="w-4 h-4" />
+          <Trash2 className="w-3.5 h-3.5" />
           Borrar
         </button>
       </div>
 
       {/* Edit Modal */}
       {isEditModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-slate-800 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden">
-            <div className="flex justify-between items-center p-5 border-b border-slate-800">
-              <h3 className="text-xl font-bold text-white flex items-center gap-2">
-                <Settings className="w-5 h-5 text-emerald-500" />
-                Editar Sala
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <div className="bg-[#10141D] border border-white/[0.10] rounded-2xl w-full max-w-md shadow-[0_24px_64px_-24px_rgba(0,0,0,0.9)] overflow-hidden">
+            <div className="flex justify-between items-center p-5 border-b border-white/[0.06]">
+              <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+                <Settings className="w-4 h-4 text-[#D4AF5A]" />
+                Editar sala
               </h3>
-              <button onClick={() => setIsEditModalOpen(false)} className="text-slate-500 hover:text-white transition-colors">
+              <button
+                type="button"
+                onClick={() => setIsEditModalOpen(false)}
+                className="text-slate-400 hover:text-white transition-colors cursor-pointer"
+              >
                 <X className="w-5 h-5" />
               </button>
             </div>
-            
+
             <form onSubmit={handleUpdate} className="p-5 space-y-5">
               {updateError && (
-                <div className="p-3 bg-red-950/40 border border-red-800/60 rounded-xl text-red-300 text-xs font-semibold">
+                <div className="p-3 bg-rose-500/[0.08] border border-rose-500/20 rounded-xl text-rose-200 text-xs font-medium">
                   {updateError}
                 </div>
               )}
 
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1.5">Nombre de la sala</label>
-                <input 
+                <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
+                  Nombre de la sala
+                </label>
+                <input
                   required
-                  type="text" 
+                  type="text"
                   value={name}
                   onChange={e => setName(e.target.value)}
-                  className="w-full bg-slate-950 border border-slate-800 rounded-xl py-3 px-4 text-white placeholder-slate-500 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors"
+                  className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 px-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors"
                 />
               </div>
 
               <div>
-                <label className="block text-sm font-medium text-slate-300 mb-1.5">Fecha de Fin</label>
+                <label className="block text-xs font-medium uppercase tracking-wider text-slate-400 mb-2">
+                  Fecha de fin
+                </label>
                 <div className="relative">
-                  <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-                  <input 
+                  <Calendar className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+                  <input
                     required
-                    type="date" 
+                    type="date"
                     value={endDate}
                     onChange={e => setEndDate(e.target.value)}
-                    className="w-full bg-slate-950 border border-slate-800 rounded-xl py-3 pl-9 pr-3 text-sm text-white focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-colors [&::-webkit-calendar-picker-indicator]:invert"
+                    className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-3 pl-10 pr-3 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors [&::-webkit-calendar-picker-indicator]:invert"
                   />
                 </div>
               </div>
 
               <div className="flex gap-3 pt-2">
-                <button 
-                  type="button" 
+                <button
+                  type="button"
                   onClick={() => setIsEditModalOpen(false)}
                   disabled={isSubmitting}
-                  className="flex-1 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-xl transition-colors disabled:opacity-50"
+                  className="flex-1 px-4 py-3 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-slate-200 font-medium text-sm rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
                 >
                   Cancelar
                 </button>
-                <button 
-                  type="submit" 
+                <button
+                  type="submit"
                   disabled={isSubmitting}
-                  className="flex-1 px-4 py-3 bg-emerald-600 hover:bg-emerald-500 text-white font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                  className="flex-1 px-4 py-3 bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
                 >
-                  {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Guardar'}
+                  {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Guardar'}
                 </button>
               </div>
             </form>
@@ -177,34 +185,38 @@ export default function LobbyAdminControls({
 
       {/* Delete Modal */}
       {isDeleteModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm animate-in fade-in duration-200">
-          <div className="bg-slate-900 border border-red-900/50 rounded-2xl w-full max-w-md shadow-2xl overflow-hidden p-6 text-center">
-            <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-4 border border-red-500/20">
-              <Trash2 className="w-8 h-8 text-red-500" />
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
+          <div className="bg-[#10141D] border border-rose-500/25 rounded-2xl w-full max-w-md shadow-[0_24px_64px_-24px_rgba(0,0,0,0.9)] overflow-hidden p-6 text-center">
+            <div className="w-14 h-14 bg-rose-500/[0.08] rounded-2xl flex items-center justify-center mx-auto mb-4 border border-rose-500/20">
+              <Trash2 className="w-7 h-7 text-rose-300" />
             </div>
-            <h3 className="text-xl font-bold text-white mb-2">¿Eliminar {initialName}?</h3>
-            <p className="text-slate-400 mb-6">Esta acción es irreversible. Se eliminará la sala <strong>{initialName}</strong> y todo el historial de progreso de los jugadores en ella.</p>
-            
+            <h3 className="text-lg font-semibold text-white mb-2">¿Eliminar {initialName}?</h3>
+            <p className="text-slate-400 text-sm mb-6 leading-relaxed">
+              Esta acción es irreversible. Se eliminará la sala <strong className="text-slate-200">{initialName}</strong> y todo el historial de progreso de los jugadores en ella.
+            </p>
+
             {deleteError && (
-              <div className="mb-6 p-3 bg-red-950/40 border border-red-800/60 rounded-xl text-red-300 text-xs font-semibold text-left">
+              <div className="mb-6 p-3 bg-rose-500/[0.08] border border-rose-500/20 rounded-xl text-rose-200 text-xs font-medium text-left">
                 {deleteError}
               </div>
             )}
 
             <div className="flex gap-3">
-              <button 
+              <button
+                type="button"
                 onClick={() => setIsDeleteModalOpen(false)}
                 disabled={isSubmitting}
-                className="flex-1 px-4 py-3 bg-slate-800 hover:bg-slate-700 text-white font-medium rounded-xl transition-colors disabled:opacity-50"
+                className="flex-1 px-4 py-3 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] text-slate-200 font-medium text-sm rounded-xl transition-colors disabled:opacity-50 cursor-pointer"
               >
                 Cancelar
               </button>
-              <button 
+              <button
+                type="button"
                 onClick={handleDelete}
                 disabled={isSubmitting}
-                className="flex-1 px-4 py-3 bg-red-600 hover:bg-red-500 text-white font-semibold rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50"
+                className="flex-1 px-4 py-3 bg-rose-500/20 hover:bg-rose-500/30 border border-rose-500/35 text-rose-200 font-semibold text-sm rounded-xl transition-colors flex items-center justify-center gap-2 disabled:opacity-50 cursor-pointer"
               >
-                {isSubmitting ? <Loader2 className="w-5 h-5 animate-spin" /> : 'Sí, eliminar'}
+                {isSubmitting ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Sí, eliminar'}
               </button>
             </div>
           </div>

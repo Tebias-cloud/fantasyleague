@@ -9,8 +9,10 @@ export type Json =
 // Settings stored in lobbies.settings JSONB column.
 // Only the fields actually written/read by the application are included.
 export interface LobbySettings {
-  onlyUnranked?: boolean;
   maxPlayers?: number;
+  defaultPlatform?: string;
+  refreshCooldownMinutes?: number;
+  lastRefreshedAt?: string;
   [key: string]: Json | undefined;
 }
 
@@ -27,6 +29,7 @@ export interface Database {
           active: boolean
           created_by: string | null
           plan_tier: string
+          views_count: number
         }
         Insert: {
           id?: string
@@ -37,6 +40,7 @@ export interface Database {
           active?: boolean
           created_by?: string | null
           plan_tier?: string
+          views_count?: number
         }
         Update: {
           id?: string
@@ -47,6 +51,7 @@ export interface Database {
           active?: boolean
           created_by?: string | null
           plan_tier?: string
+          views_count?: number
         }
       }
       players: {

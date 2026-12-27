@@ -1,0 +1,5 @@
+# RIOT GAMES DOMAIN OWNERSHIP VERIFICATION PLACEHOLDER
+# Replace this entire file with the plain-text verification token generated in
+# the Riot Developer Portal (https://developer.riotgames.com/ -> App -> Verification)
+# before submitting the Production API Key application.
+RIOT_VERIFICATION_TOKEN_PLACEHOLDER

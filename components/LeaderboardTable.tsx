@@ -6,28 +6,72 @@
 import { useState, useEffect, useCallback, useMemo, memo } from 'react';
 import PlayerChart from './PlayerChart';
 import GlobalChart from './GlobalChart';
-import { RefreshCw, UserPlus, Search, AlertCircle, Loader2, Timer, Award, ExternalLink, Calendar } from 'lucide-react';
+import {
+  RefreshCw,
+  UserPlus,
+  Search,
+  AlertCircle,
+  Loader2,
+  Timer,
+  Award,
+  ExternalLink,
+  Calendar,
+  Clock,
+  Flame,
+  Snowflake,
+  TrendingUp,
+  TrendingDown,
+  ChevronDown,
+} from 'lucide-react';
 import { addPlayerToLobby, refreshLobbyPlayers, getPlayerMatchesAction } from '@/app/actions/riot-actions';
-import { getLobbyPlayers } from '@/app/actions/lobby-actions';
-import { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
+import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
+import type { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
+import {
+  formatCooldownPolicyEs,
+  formatLastUpdatedEs,
+  formatRemainingCooldownEs,
+  type RefreshCooldownStatus,
+} from '@/lib/refresh-policy';
+import {
+  FALLBACK_DDRAGON_VERSION,
+  getChampionIconUrl,
+  getItemIconUrl,
+  getProfileIconUrl,
+} from '@/lib/ddragon';
+import {
+  DEFAULT_RIOT_PLATFORM,
+  RIOT_PLATFORMS,
+  getOpGgProfileUrl,
+  getPlatformConfig,
+  getUGgProfileUrl,
+  type RiotPlatform,
+} from '@/lib/riot-regions';
 
-// Caché global en memoria de iconos rotos para evitar parpadeos durante rediseños o renderizados del DOM
 const failedIconsCache = new Set<string>();
 
-// Componente seguro que memoriza el origen de la imagen y evita parpadeos en re-renders
-const SafeProfileIcon = memo(function SafeProfileIcon({ iconId, alt, className }: { iconId: number; alt: string; className?: string }) {
-  const primaryUrl = `https://ddragon.leagueoflegends.com/cdn/14.3.1/img/profileicon/${iconId}.png`;
-  const fallbackUrl = 'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/0.jpg';
-  
+const SafeProfileIcon = memo(function SafeProfileIcon({
+  iconId,
+  alt,
+  className,
+  ddragonVersion,
+}: {
+  iconId: number;
+  alt: string;
+  className?: string;
+  ddragonVersion: string;
+}) {
+  const primaryUrl = getProfileIconUrl(ddragonVersion, iconId);
+  const fallbackUrl =
+    'https://raw.communitydragon.org/latest/plugins/rcp-be-lol-game-data/global/default/v1/profile-icons/0.jpg';
+
   const [src, setSrc] = useState<string>(() => {
     return failedIconsCache.has(primaryUrl) ? fallbackUrl : primaryUrl;
   });
 
-  // External dynamic URLs use the native image element to preserve the existing fallback behavior.
   return (
     <img
-      src={src} 
-      alt={alt} 
+      src={src}
+      alt={alt}
       className={className}
       onError={() => {
         failedIconsCache.add(primaryUrl);
@@ -41,6 +85,7 @@ export interface LeaderboardPlayer {
   puuid: string;
   game_name: string;
   tag_line: string;
+  platform?: RiotPlatform;
   profile_icon_id: number | null;
   start_absolute_lp: number;
   current_absolute_lp: number;
@@ -51,72 +96,121 @@ export interface LeaderboardPlayer {
   wins: number;
   losses: number;
   winrate: number;
-  history: { date: string; lp: number }[];
+  joined_at?: string;
+  history: {
+    date: string;
+    timestamp?: number;
+    lp: number;
+    wins?: number;
+    losses?: number;
+    netWins?: number;
+  }[];
 }
 
 interface LeaderboardTableProps {
   lobbyId: string;
   isOwner?: boolean;
+  initialPlayers?: LeaderboardPlayer[];
+  initialRefreshStatus?: RefreshCooldownStatus;
+  ddragonVersion?: string;
+  defaultPlatform?: RiotPlatform;
 }
 
-export default function LeaderboardTable({ lobbyId, isOwner = false }: LeaderboardTableProps) {
-  const [players, setPlayers] = useState<LeaderboardPlayer[]>([]);
+type StatusBadgeType = 'streak' | 'cold' | 'climbing' | 'falling';
+
+interface StatusBadgeInfo {
+  type: StatusBadgeType;
+  label: string;
+  style: string;
+  desc: string;
+}
+
+function StatusBadgeIcon({ type }: { type: StatusBadgeType }) {
+  switch (type) {
+    case 'streak':
+      return <Flame className="w-3 h-3 shrink-0" />;
+    case 'cold':
+      return <Snowflake className="w-3 h-3 shrink-0" />;
+    case 'climbing':
+      return <TrendingUp className="w-3 h-3 shrink-0" />;
+    case 'falling':
+      return <TrendingDown className="w-3 h-3 shrink-0" />;
+  }
+}
+
+export default function LeaderboardTable({
+  lobbyId,
+  isOwner = false,
+  initialPlayers,
+  initialRefreshStatus,
+  ddragonVersion = FALLBACK_DDRAGON_VERSION,
+  defaultPlatform = DEFAULT_RIOT_PLATFORM,
+}: LeaderboardTableProps) {
+  const [players, setPlayers] = useState<LeaderboardPlayer[]>(() => initialPlayers ?? []);
   const [expandedPlayer, setExpandedPlayer] = useState<string | null>(null);
-  
-  // States para la carga y refresh
-  const [isLoadingData, setIsLoadingData] = useState(true);
+  const [refreshStatus, setRefreshStatus] = useState<RefreshCooldownStatus | null>(
+    () => initialRefreshStatus ?? null,
+  );
+
+  const [isLoadingData, setIsLoadingData] = useState(() => initialPlayers === undefined);
   const [isRefreshing, setIsRefreshing] = useState(false);
-  const [cooldown, setCooldown] = useState(0); // Cooldown en segundos
-  
-  // Search state
+  const [cooldown, setCooldown] = useState(() => initialRefreshStatus?.remainingSeconds ?? 0);
+
   const [gameName, setGameName] = useState('');
   const [tagLine, setTagLine] = useState('');
+  const [selectedPlatform, setSelectedPlatform] = useState<RiotPlatform>(defaultPlatform);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  // Matches state
   const [playerMatches, setPlayerMatches] = useState<Record<string, MatchInfo[]>>({});
   const [loadingMatches, setLoadingMatches] = useState<Record<string, boolean>>({});
 
-  // Clock state para Corea (o LAS local)
   const [localTime, setLocalTime] = useState('');
   const [currentTimeMs, setCurrentTimeMs] = useState<number>(() => Date.now());
 
   const fetchPlayers = useCallback(async () => {
     try {
-      const data = await getLobbyPlayers(lobbyId);
+      const [data, status] = await Promise.all([
+        getLobbyPlayers(lobbyId),
+        getLobbyRefreshStatus(lobbyId),
+      ]);
       setPlayers(data);
+      setRefreshStatus(status);
+      setCooldown(status.remainingSeconds);
     } catch (err) {
       console.error(err);
-      setError("Error al cargar los jugadores de la sala.");
+      setError('Error al cargar los jugadores de la sala.');
     } finally {
       setIsLoadingData(false);
     }
   }, [lobbyId]);
 
-  // Cargar datos inicialmente
   useEffect(() => {
+    if (initialPlayers !== undefined && initialRefreshStatus !== undefined) {
+      return;
+    }
     let isMounted = true;
-    getLobbyPlayers(lobbyId)
-      .then((data) => {
+    Promise.all([getLobbyPlayers(lobbyId), getLobbyRefreshStatus(lobbyId)])
+      .then(([data, status]) => {
         if (isMounted) {
           setPlayers(data);
+          setRefreshStatus(status);
+          setCooldown(status.remainingSeconds);
           setIsLoadingData(false);
         }
       })
       .catch((err) => {
         if (isMounted) {
           console.error(err);
-          setError("Error al cargar los jugadores de la sala.");
+          setError('Error al cargar los jugadores de la sala.');
           setIsLoadingData(false);
         }
       });
     return () => {
       isMounted = false;
     };
-  }, [lobbyId]);
+  }, [lobbyId, initialPlayers, initialRefreshStatus]);
 
-  // Actualizar el reloj cada segundo
   useEffect(() => {
     const updateClock = () => {
       const now = new Date();
@@ -136,30 +230,32 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
     return () => clearInterval(interval);
   }, []);
 
-  // Manejar el temporizador del cooldown
   useEffect(() => {
     if (cooldown <= 0) return;
     const timerId = setInterval(() => {
-      setCooldown(prev => prev - 1);
+      setCooldown((prev) => prev - 1);
     }, 1000);
     return () => clearInterval(timerId);
   }, [cooldown]);
 
   const handleRefresh = async () => {
     if (cooldown > 0 || isRefreshing) return;
-    
+
     setIsRefreshing(true);
     setError(null);
     try {
       const result = await refreshLobbyPlayers(lobbyId);
+      if (result.cooldownStatus) {
+        setRefreshStatus(result.cooldownStatus);
+        setCooldown(result.cooldownStatus.remainingSeconds);
+      }
       if (result.error) {
         setError(result.error);
       } else {
         await fetchPlayers();
-        setCooldown(120); // 2 minutos de cooldown
       }
     } catch {
-      setError("Error inesperado al actualizar.");
+      setError('Error inesperado al actualizar.');
     } finally {
       setIsRefreshing(false);
     }
@@ -171,14 +267,14 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
     } else {
       setExpandedPlayer(puuid);
       if (!playerMatches[puuid]) {
-        setLoadingMatches(prev => ({ ...prev, [puuid]: true }));
+        setLoadingMatches((prev) => ({ ...prev, [puuid]: true }));
         try {
-          const matches = await getPlayerMatchesAction(puuid);
-          setPlayerMatches(prev => ({ ...prev, [puuid]: matches }));
+          const result = await getPlayerMatchesAction(puuid);
+          setPlayerMatches((prev) => ({ ...prev, [puuid]: result.matches }));
         } catch (err) {
-          console.error("Error loading matches:", err);
+          console.error('Error loading matches:', err);
         } finally {
-          setLoadingMatches(prev => ({ ...prev, [puuid]: false }));
+          setLoadingMatches((prev) => ({ ...prev, [puuid]: false }));
         }
       }
     }
@@ -190,28 +286,26 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
     setIsLoading(true);
 
     try {
-      const result = await addPlayerToLobby(lobbyId, gameName, tagLine);
-      
+      const result = await addPlayerToLobby(lobbyId, gameName, tagLine, selectedPlatform);
+
       if (result.error) {
         setError(result.error);
       } else {
-        await fetchPlayers(); // Recargar la lista desde la DB
+        await fetchPlayers();
         setGameName('');
         setTagLine('');
       }
     } catch {
-      setError("Error inesperado al añadir jugador.");
+      setError('Error inesperado al añadir jugador.');
     } finally {
       setIsLoading(false);
     }
   };
 
-  // Sort by absolute LP descending (memoized to avoid re-sorting on every 1s timer tick)
   const sortedPlayers = useMemo(() => {
     return [...players].sort((a, b) => b.current_absolute_lp - a.current_absolute_lp);
   }, [players]);
 
-  // Helpers para matches
   const getElapsedTime = (timestamp: number) => {
     const diff = currentTimeMs - timestamp;
     const mins = Math.floor(diff / 60000);
@@ -219,7 +313,7 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
     const days = Math.floor(hours / 24);
     if (days > 0) return `Hace ${days}d`;
     if (hours > 0) return `Hace ${hours}h`;
-    return `Hace ${mins}m`;
+    return `Hace ${Math.max(0, mins)}m`;
   };
 
   const formatDuration = (seconds: number) => {
@@ -228,7 +322,6 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
     return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // Computar estadísticas promedio sobre las 5 partidas cargadas
   const getPlayerAverages = (puuid: string) => {
     const matches = playerMatches[puuid] || [];
     if (matches.length === 0) return null;
@@ -240,7 +333,7 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
     let totalDuration = 0;
     let wins = 0;
 
-    matches.forEach(m => {
+    matches.forEach((m) => {
       totalKills += m.kills;
       totalDeaths += m.deaths;
       totalAssists += m.assists;
@@ -252,7 +345,7 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
     const avgKills = (totalKills / matches.length).toFixed(1);
     const avgDeaths = (totalDeaths / matches.length).toFixed(1);
     const avgAssists = (totalAssists / matches.length).toFixed(1);
-    const avgCsMin = ((totalCs / (totalDuration / 60))).toFixed(1);
+    const avgCsMin = totalDuration > 0 ? (totalCs / (totalDuration / 60)).toFixed(1) : '0.0';
     const avgDuration = formatDuration(Math.round(totalDuration / matches.length));
     const winrate = Math.round((wins / matches.length) * 100);
 
@@ -262,84 +355,97 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
   const getTierColor = (tier: string) => {
     const t = tier.toUpperCase();
     if (t === 'IRON') return 'text-slate-500';
-    if (t === 'BRONZE') return 'text-amber-700';
+    if (t === 'BRONZE') return 'text-amber-600';
     if (t === 'SILVER') return 'text-slate-300';
-    if (t === 'GOLD') return 'text-amber-400';
-    if (t === 'PLATINUM') return 'text-cyan-400';
-    if (t === 'EMERALD') return 'text-emerald-400';
-    if (t === 'DIAMOND') return 'text-sky-400';
-    if (t === 'MASTER') return 'text-purple-400';
-    if (t === 'GRANDMASTER') return 'text-red-500';
-    if (t === 'CHALLENGER') return 'text-amber-300 animate-pulse';
+    if (t === 'GOLD') return 'text-[#D4AF5A]';
+    if (t === 'PLATINUM') return 'text-teal-300';
+    if (t === 'EMERALD') return 'text-emerald-300';
+    if (t === 'DIAMOND') return 'text-sky-300';
+    if (t === 'MASTER') return 'text-violet-300';
+    if (t === 'GRANDMASTER') return 'text-rose-300';
+    if (t === 'CHALLENGER') return 'text-[#E5C67A]';
     return 'text-slate-400';
   };
 
   return (
-    <div className="w-full max-w-5xl mx-auto space-y-10">
-      
-      {/* Search Form + Clock (Unificado para ahorrar espacio) */}
+    <div className="w-full space-y-8">
+      {/* Owner Add Summoner Card */}
       {isOwner && (
-        <div className="bg-slate-900/50 border border-slate-800 rounded-2xl p-5 shadow-xl backdrop-blur-sm">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-slate-800/40">
-            <div className="flex items-center gap-2">
-              <div className="p-1.5 bg-emerald-500/10 rounded-lg">
-                <UserPlus className="w-4 h-4 text-emerald-400" />
+        <div className="bg-[#10141D] border border-white/[0.08] rounded-2xl p-5 shadow-[0_20px_50px_-28px_rgba(0,0,0,0.85)]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-white/[0.06]">
+            <div className="flex items-center gap-2.5">
+              <div className="w-8 h-8 rounded-lg bg-[#141923] border border-[#C89B3C]/30 flex items-center justify-center">
+                <UserPlus className="w-4 h-4 text-[#D4AF5A]" />
               </div>
-              <h3 className="text-sm font-black text-white tracking-tight uppercase">Añadir Invocador</h3>
+              <h3 className="text-sm font-semibold text-white">Añadir invocador</h3>
             </div>
-            
-            <div className="flex items-center gap-3 text-[10px] font-bold uppercase tracking-wider text-slate-500">
+
+            <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
               <div className="flex items-center gap-1.5">
-                <span className="flex h-1.5 w-1.5 relative">
-                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75"></span>
-                  <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-emerald-500"></span>
-                </span>
-                <span>Actualizado</span>
+                <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span>{formatLastUpdatedEs(refreshStatus?.lastRefreshedAt ?? null, currentTimeMs)}</span>
               </div>
-              <span className="text-slate-700">|</span>
-              <div className="flex items-center gap-1 text-slate-400">
-                <Calendar className="w-3.5 h-3.5 text-emerald-400" />
-                <span>{localTime || 'Cargando reloj...'}</span>
+              <span className="text-slate-700">·</span>
+              <div className="flex items-center gap-1.5 text-slate-400">
+                <Calendar className="w-3.5 h-3.5 text-[#D4AF5A]" />
+                <span>{localTime || 'Cargando...'}</span>
               </div>
             </div>
           </div>
 
-          <form onSubmit={handleAddPlayer} className="grid grid-cols-1 md:grid-cols-[1fr_100px_auto] gap-3">
+          <form
+            onSubmit={handleAddPlayer}
+            className="grid grid-cols-1 md:grid-cols-[1fr_115px_150px_auto] gap-3"
+          >
             <div className="relative group">
-              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-emerald-400 transition-colors" />
-              <input 
-                type="text" 
-                placeholder="Nombre de Invocador (ej. JugadorEjemplo)" 
+              <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-[#D4AF5A] transition-colors" />
+              <input
+                type="text"
+                placeholder="Nombre de Invocador (ej. JugadorEjemplo)"
                 value={gameName}
                 onChange={(e) => setGameName(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-10 pr-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/50 transition-all"
+                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-10 pr-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors"
                 required
               />
             </div>
             <div className="relative group">
-              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-[11px] text-slate-500 font-black group-focus-within:text-emerald-400 transition-colors">#</span>
-              <input 
-                type="text" 
-                placeholder="Tag" 
+              <span className="absolute left-3.5 top-1/2 -translate-y-1/2 text-xs text-slate-500 font-semibold group-focus-within:text-[#D4AF5A] transition-colors">
+                #
+              </span>
+              <input
+                type="text"
+                placeholder="Tag"
                 value={tagLine}
                 onChange={(e) => setTagLine(e.target.value)}
-                className="w-full bg-slate-950 border border-slate-800 rounded-xl py-2.5 pl-7 pr-3 text-sm text-white placeholder:text-slate-600 focus:outline-none focus:border-emerald-500/50 focus:ring-1 focus:ring-emerald-500/50 transition-all uppercase"
+                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-7 pr-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors uppercase"
                 required
               />
             </div>
-            <button 
-              type="submit" 
+            <select
+              aria-label="Servidor del invocador"
+              value={selectedPlatform}
+              onChange={(e) => setSelectedPlatform(e.target.value as RiotPlatform)}
+              className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 px-3 text-xs font-medium text-slate-200 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors cursor-pointer"
+            >
+              {RIOT_PLATFORMS.map((region) => (
+                <option key={region.platform} value={region.platform} className="bg-[#10141D]">
+                  {region.shortLabel}
+                </option>
+              ))}
+            </select>
+            <button
+              type="submit"
               disabled={isLoading}
-              className="bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-black uppercase tracking-wider py-2.5 px-6 rounded-xl transition-all disabled:opacity-50 flex items-center justify-center gap-1.5 shadow-[0_0_15px_rgba(16,185,129,0.15)]"
+              className="bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] text-xs font-semibold py-2.5 px-5 rounded-xl transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
             >
               {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Añadir'}
             </button>
           </form>
 
           {error && (
-            <div className="mt-3 flex items-center gap-2 text-red-400 text-xs font-bold bg-red-400/5 border border-red-400/10 p-3 rounded-xl animate-in fade-in slide-in-from-top-1">
-              <AlertCircle className="w-4 h-4" />
-              {error}
+            <div className="mt-3 flex items-center gap-2 text-rose-200 text-xs font-medium bg-rose-500/[0.08] border border-rose-500/20 p-3 rounded-xl">
+              <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
+              <span>{error}</span>
             </div>
           )}
         </div>
@@ -348,37 +454,56 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
       {/* Leaderboard Section */}
       <div className="space-y-6">
         {!isOwner && error && (
-          <div className="flex items-center gap-2 text-red-400 text-xs font-bold bg-red-400/5 border border-red-400/10 p-3 rounded-xl animate-in fade-in slide-in-from-top-1">
-            <AlertCircle className="w-4 h-4" />
-            {error}
+          <div className="flex items-center gap-2 text-rose-200 text-xs font-medium bg-rose-500/[0.08] border border-rose-500/20 p-3 rounded-xl">
+            <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
+            <span>{error}</span>
           </div>
         )}
+
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div>
-            <h2 className="text-3xl md:text-4xl font-black text-transparent bg-clip-text bg-gradient-to-r from-white to-slate-400 tracking-tighter uppercase">
+          <div className="space-y-2">
+            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
               Ranking General
             </h2>
-            <p className="text-sm font-bold text-slate-500 uppercase tracking-widest mt-1">Clasificación en tiempo real de invocadores</p>
+            <p className="text-xs sm:text-sm text-slate-400">
+              Clasificación en caché · Haz clic en cualquier invocador para ver historial y gráfico individual de LP.
+            </p>
+            <div className="pt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
+              <span className="inline-flex items-center gap-1.5 bg-[#10141D] border border-white/[0.08] rounded-lg px-2.5 py-1 text-slate-300">
+                <Clock className="w-3.5 h-3.5 text-[#D4AF5A]" />
+                {formatLastUpdatedEs(refreshStatus?.lastRefreshedAt ?? null, currentTimeMs)}
+              </span>
+              {refreshStatus && (
+                <span className="inline-flex items-center gap-1 bg-[#10141D]/70 border border-white/[0.07] rounded-lg px-2.5 py-1 text-slate-400">
+                  Cooldown de sala:{' '}
+                  <strong className="text-slate-200 font-semibold">
+                    {formatCooldownPolicyEs(refreshStatus.cooldownMinutes)}
+                  </strong>
+                </span>
+              )}
+            </div>
           </div>
+
           {isOwner && (
-            <div className="flex items-center gap-3">
-              <button 
+            <div className="flex items-center gap-3 shrink-0">
+              <button
+                type="button"
                 onClick={handleRefresh}
                 disabled={isRefreshing || cooldown > 0}
-                className={`flex items-center gap-2 px-6 py-3 rounded-2xl text-sm font-black uppercase tracking-wider transition-all border shadow-lg
-                  ${cooldown > 0 
-                    ? 'bg-slate-900 border-slate-800 text-slate-600 cursor-not-allowed shadow-none' 
-                    : 'bg-slate-800 hover:bg-slate-700 text-white border-slate-700 hover:border-slate-600'
-                  }`}
+                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors border tabular-nums ${
+                  cooldown > 0
+                    ? 'bg-[#10141D] border-white/[0.06] text-slate-500 cursor-not-allowed'
+                    : 'bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] border-[#C89B3C] cursor-pointer'
+                }`}
               >
                 {cooldown > 0 ? (
                   <>
-                    <Timer className="w-4 h-4 text-orange-500" />
-                    Espera {Math.floor(cooldown / 60)}:{(cooldown % 60).toString().padStart(2, '0')}
+                    <Timer className="w-4 h-4 text-[#D4AF5A]" />
+                    Espera {formatRemainingCooldownEs(cooldown)}
                   </>
                 ) : isRefreshing ? (
                   <>
-                    <RefreshCw className="w-4 h-4 animate-spin text-emerald-400" />
+                    <RefreshCw className="w-4 h-4 animate-spin" />
                     Actualizando...
                   </>
                 ) : (
@@ -393,21 +518,23 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
         </div>
 
         {/* Global Chart */}
-        {sortedPlayers.length > 0 && <GlobalChart players={sortedPlayers} />}
+        {sortedPlayers.length > 0 && (
+          <GlobalChart players={sortedPlayers} ddragonVersion={ddragonVersion} />
+        )}
 
-        {/* Leaderboard Table / Cards */}
-        <div className="space-y-2">
+        {/* Leaderboard Rows */}
+        <div className="space-y-2.5">
           {isLoadingData ? (
-            <div className="py-20 flex justify-center items-center bg-slate-900/30 rounded-3xl border border-slate-800/50 backdrop-blur-sm">
-              <Loader2 className="w-10 h-10 animate-spin text-emerald-500" />
+            <div className="py-20 flex justify-center items-center bg-[#10141D] rounded-2xl border border-white/[0.08]">
+              <Loader2 className="w-9 h-9 animate-spin text-[#D4AF5A]" />
             </div>
           ) : sortedPlayers.length === 0 ? (
-            <div className="py-20 text-center bg-slate-900/30 rounded-3xl border border-slate-800/50 backdrop-blur-sm">
-              <p className="text-slate-500 font-bold text-lg">No hay jugadores en el leaderboard.</p>
-              <p className="text-slate-600 text-sm mt-1">
-                {isOwner 
-                  ? "Añade uno usando el formulario de arriba." 
-                  : "El administrador de la sala aún no ha añadido a ningún jugador."}
+            <div className="py-20 text-center bg-[#10141D] rounded-2xl border border-white/[0.08] px-4">
+              <p className="text-slate-300 font-semibold text-base">No hay jugadores en el ranking.</p>
+              <p className="text-slate-500 text-sm mt-1">
+                {isOwner
+                  ? 'Añade uno usando el formulario de arriba.'
+                  : 'El creador de la sala aún no ha añadido invocadores.'}
               </p>
             </div>
           ) : (
@@ -418,13 +545,13 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
 
               const estWins = player.wins ?? Math.round((player.winrate / 100) * 50);
               const estLosses = player.losses ?? Math.round(((100 - player.winrate) / 100) * 50);
-              
+
               const statsAvg = getPlayerAverages(player.puuid);
 
-              // Calcular insignias de estado (racha, tilt, tryhard)
+              // Minimalist vector badges (no emojis)
               const history = player.history || [];
               const delta = player.delta || 0;
-              let statusBadge = null;
+              let statusBadge: StatusBadgeInfo | null = null;
 
               if (history.length >= 3) {
                 const len = history.length;
@@ -434,15 +561,17 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
 
                 if (last > prev && prev > prev2) {
                   statusBadge = {
-                    label: 'EN RACHA 🔥',
-                    style: 'bg-red-500/10 border-red-500/30 text-red-400',
-                    desc: 'Subiendo de LP consistentemente en sus últimas partidas.'
+                    type: 'streak',
+                    label: 'En racha',
+                    style: 'bg-[#C89B3C]/10 border-[#C89B3C]/25 text-[#D4AF5A]',
+                    desc: 'Subiendo LP de forma consistente en sus últimos registros.',
                   };
                 } else if (last < prev && prev < prev2) {
                   statusBadge = {
-                    label: 'TILTEADO ❄️',
-                    style: 'bg-blue-500/10 border-blue-500/30 text-blue-400',
-                    desc: 'En racha de derrotas en SoloQ. ¡Alguien que lo detenga!'
+                    type: 'cold',
+                    label: 'Racha fría',
+                    style: 'bg-sky-500/[0.08] border-sky-500/20 text-sky-300',
+                    desc: 'Acumula varias caídas consecutivas en SoloQ.',
                   };
                 }
               }
@@ -450,162 +579,218 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
               if (!statusBadge) {
                 if (delta >= 80) {
                   statusBadge = {
-                    label: 'TRYHARD 🧗',
-                    style: 'bg-emerald-500/10 border-emerald-500/30 text-emerald-400',
-                    desc: 'Gran subida acumulada de LP en este torneo.'
+                    type: 'climbing',
+                    label: 'En subida',
+                    style: 'bg-emerald-500/[0.08] border-emerald-500/20 text-emerald-300',
+                    desc: 'Fuerte ganancia acumulada de LP en esta sala.',
                   };
                 } else if (delta <= -80) {
                   statusBadge = {
-                    label: 'TILTEANDO 📉',
-                    style: 'bg-amber-500/10 border-amber-500/30 text-amber-500',
-                    desc: 'Ha perdido una cantidad preocupante de LPs en general.'
+                    type: 'falling',
+                    label: 'En baja',
+                    style: 'bg-rose-500/[0.08] border-rose-500/20 text-rose-300',
+                    desc: 'Descenso acumulado de LP en esta sala.',
                   };
                 }
               }
 
               return (
-                <div 
-                  key={player.puuid} 
-                  className={`group bg-slate-900/60 border rounded-xl transition-all duration-300 overflow-hidden backdrop-blur-md
-                    ${isExpanded ? 'border-slate-700 shadow-xl bg-slate-900' : 'border-slate-800 hover:border-emerald-500/40 hover:bg-slate-900/90 shadow-sm'}`}
+                <div
+                  key={player.puuid}
+                  className={`group bg-[#10141D] border rounded-2xl transition-colors overflow-hidden ${
+                    isExpanded
+                      ? 'border-white/[0.16]'
+                      : 'border-white/[0.07] hover:border-[#C89B3C]/35'
+                  }`}
                 >
-                  {/* Fila del Leaderboard */}
-                  <div 
+                  {/* Summary Row */}
+                  <div
                     onClick={() => togglePlayer(player.puuid)}
-                    className="flex items-center gap-3 md:gap-4 p-3 md:p-4 cursor-pointer"
+                    className="flex items-center gap-3 md:gap-4 p-3.5 md:p-4 cursor-pointer hover:bg-white/[0.015] transition-colors"
                   >
                     {/* Position */}
-                    <div className="text-2xl md:text-3xl font-black text-slate-700 w-8 md:w-10 text-center tracking-tighter shrink-0">
-                      {index + 1}
+                    <div
+                      className={`text-lg md:text-xl font-bold w-8 md:w-9 text-center tabular-nums shrink-0 ${
+                        index === 0 ? 'text-[#D4AF5A]' : 'text-slate-500'
+                      }`}
+                    >
+                      {String(index + 1).padStart(2, '0')}
                     </div>
 
-                    {/* Cuenta LoL (Icon + Name) */}
+                    {/* Summoner Identity */}
                     <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <div className="relative w-10 h-10 md:w-12 md:h-12 rounded-full overflow-hidden border-2 border-slate-800 shrink-0 group-hover:border-slate-700 transition-colors bg-slate-950 flex items-center justify-center">
-                        <SafeProfileIcon 
+                      <div className="relative w-10 h-10 md:w-11 md:h-11 rounded-full overflow-hidden border border-white/[0.10] shrink-0 bg-[#0A0D13] flex items-center justify-center">
+                        <SafeProfileIcon
                           iconId={player.profile_icon_id || 0}
                           alt={player.game_name}
                           className="w-full h-full object-cover"
+                          ddragonVersion={ddragonVersion}
                         />
                       </div>
-                      
-                      <div className="truncate">
-                        <h3 className="font-black text-lg md:text-xl text-white tracking-tight group-hover:text-emerald-400 transition-colors truncate flex items-center gap-1.5 flex-wrap">
-                          <span>{player.game_name}</span>
-                          <span className="text-[10px] md:text-xs text-slate-500 font-bold uppercase tracking-wider">#{player.tag_line}</span>
-                          
+
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <h3 className="font-semibold text-base md:text-lg text-white group-hover:text-[#E5C67A] transition-colors truncate">
+                            {player.game_name}
+                          </h3>
+                          <span className="text-xs text-slate-500 font-medium">
+                            #{player.tag_line}
+                          </span>
+                          <span className="text-[11px] font-medium px-1.5 py-0.5 rounded bg-white/[0.04] border border-white/[0.07] text-slate-400">
+                            {getPlatformConfig(player.platform).code}
+                          </span>
                           {statusBadge && (
-                            <span 
+                            <span
                               title={statusBadge.desc}
-                              className={`text-[9px] font-black uppercase tracking-widest px-2 py-0.5 rounded-md border ${statusBadge.style}`}
+                              className={`inline-flex items-center gap-1 text-[11px] font-medium px-2 py-0.5 rounded-md border ${statusBadge.style}`}
                             >
+                              <StatusBadgeIcon type={statusBadge.type} />
                               {statusBadge.label}
                             </span>
                           )}
-                        </h3>
-                        <p className={`text-[10px] md:hidden font-black uppercase tracking-widest mt-0.5 flex gap-1 ${getTierColor(player.tier)}`}>
+                        </div>
+                        <p className={`text-xs md:hidden font-medium mt-0.5 flex items-center gap-1.5 tabular-nums ${getTierColor(player.tier)}`}>
                           <span>{player.tier} {player.division}</span>
-                          <span className="text-slate-500">•</span>
+                          <span className="text-slate-600">·</span>
                           <span className="text-slate-300">{player.lp} LP</span>
                         </p>
                       </div>
                     </div>
 
-                    {/* Elo / Liga (Desktop) */}
-                    <div className="hidden md:flex flex-col items-start justify-center w-40 px-4 border-l border-slate-800/50 shrink-0">
-                      <span className={`text-xs font-black uppercase tracking-wider ${getTierColor(player.tier)}`}>
+                    {/* Tier / LP (Desktop) */}
+                    <div className="hidden md:flex flex-col items-start justify-center w-40 px-4 border-l border-white/[0.06] shrink-0 tabular-nums">
+                      <span className={`text-xs font-semibold uppercase tracking-wide ${getTierColor(player.tier)}`}>
                         {player.tier} {player.division}
                       </span>
-                      <span className="text-[10px] font-bold text-slate-400 tracking-widest uppercase mt-0.5">{player.lp} LP</span>
+                      <span className="text-xs text-slate-400 mt-0.5">{player.lp} LP</span>
                     </div>
 
-                    {/* Partidas (W/L) (Desktop) */}
-                    <div className="hidden md:flex flex-col items-end justify-center w-36 px-4 border-l border-slate-800/50 shrink-0">
-                      <div className="flex items-center gap-1.5 text-xs font-black tracking-wider mb-1">
-                        <span className="text-emerald-400">{estWins}W</span>
+                    {/* Delta LP Pill (Desktop) */}
+                    <div className="hidden lg:flex flex-col items-end justify-center w-24 px-3 border-l border-white/[0.06] shrink-0 tabular-nums">
+                      <span
+                        className={`inline-flex items-center justify-center text-xs font-semibold px-2 py-0.5 rounded-md border ${
+                          isPositive
+                            ? 'bg-emerald-500/[0.08] border-emerald-500/20 text-emerald-300'
+                            : isNeutral
+                              ? 'bg-white/[0.04] border-white/[0.08] text-slate-300'
+                              : 'bg-rose-500/[0.08] border-rose-500/20 text-rose-300'
+                        }`}
+                      >
+                        {isPositive ? `+${player.delta}` : player.delta} LP
+                      </span>
+                      <span className="text-[11px] text-slate-500 mt-0.5">Delta</span>
+                    </div>
+
+                    {/* W / L Bar (Desktop) */}
+                    <div className="hidden md:flex flex-col items-end justify-center w-32 px-4 border-l border-white/[0.06] shrink-0 tabular-nums">
+                      <div className="flex items-center gap-1.5 text-xs font-semibold mb-1.5">
+                        <span className="text-emerald-300">{estWins}W</span>
                         <span className="text-slate-600">/</span>
-                        <span className="text-red-500">{estLosses}L</span>
+                        <span className="text-rose-300">{estLosses}L</span>
                       </div>
-                      <div className="w-full h-1.5 bg-slate-950 rounded-full overflow-hidden flex shadow-inner border border-slate-800/50">
-                        <div 
-                          className={`h-full ${player.winrate >= 50 ? 'bg-gradient-to-r from-emerald-600 to-emerald-400' : 'bg-gradient-to-r from-orange-600 to-orange-400'}`} 
+                      <div className="w-full h-1.5 bg-[#0A0D13] rounded-full overflow-hidden border border-white/[0.06]">
+                        <div
+                          className={`h-full ${
+                            player.winrate >= 50 ? 'bg-emerald-400/80' : 'bg-rose-400/75'
+                          }`}
                           style={{ width: `${player.winrate}%` }}
                         />
                       </div>
                     </div>
 
-                    {/* Winrate */}
-                    <div className="flex flex-col items-end justify-center w-20 md:w-28 border-l border-slate-800/50 pl-3 md:pl-4 shrink-0">
-                      <span className="font-black text-xl md:text-2xl text-slate-200 tracking-tight">{player.winrate}%</span>
-                      <span className="text-[9px] font-bold text-slate-500 uppercase tracking-wider">WINRATE</span>
+                    {/* Winrate + Expand Chevron */}
+                    <div className="flex items-center gap-3 border-l border-white/[0.06] pl-3 md:pl-4 shrink-0">
+                      <div className="text-right tabular-nums w-14">
+                        <span className="block font-semibold text-base md:text-lg text-slate-100">
+                          {player.winrate}%
+                        </span>
+                        <span className="block text-[11px] text-slate-500">Winrate</span>
+                      </div>
+                      <ChevronDown
+                        className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${
+                          isExpanded ? 'rotate-180 text-[#D4AF5A]' : ''
+                        }`}
+                      />
                     </div>
                   </div>
 
-                  {/* Sección Expandida (Estilo Korea de Elmiillor) */}
+                  {/* Expanded Player Detail */}
                   {isExpanded && (
-                    <div className="px-4 md:px-8 pb-8 animate-in slide-in-from-top-4 duration-300 bg-slate-950/20 border-t border-slate-800/50">
-                      
-                      {/* Grid de 2 Columnas Principal (Averages + Gráfico) */}
-                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 pt-6">
-                        
-                        {/* Panel Izquierdo: Estadísticas Generales */}
-                        <div className="bg-slate-950/40 border border-slate-800/80 rounded-2xl p-5 space-y-5">
-                          <h4 className="text-xs font-black uppercase tracking-widest text-slate-400 flex items-center gap-2">
-                            <Award className="w-4 h-4 text-emerald-400" /> Stats Promedio (Riot API)
+                    <div className="px-4 md:px-6 pb-6 bg-[#0B0E14] border-t border-white/[0.06]">
+                      {/* Averages + Individual Chart */}
+                      <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-5">
+                        {/* Left: Averages */}
+                        <div className="bg-[#0C0F16] border border-white/[0.07] rounded-xl p-5 space-y-4">
+                          <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400 flex items-center gap-2">
+                            <Award className="w-4 h-4 text-[#D4AF5A]" />
+                            Promedios recientes
                           </h4>
 
                           {loadingMatches[player.puuid] ? (
                             <div className="flex flex-col items-center justify-center py-10 gap-2">
-                              <Loader2 className="w-6 h-6 animate-spin text-emerald-400" />
-                              <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">Calculando promedios...</span>
+                              <Loader2 className="w-6 h-6 animate-spin text-[#D4AF5A]" />
+                              <span className="text-xs text-slate-500">Calculando promedios...</span>
                             </div>
                           ) : statsAvg ? (
-                            <div className="space-y-4">
-                              <div className="flex justify-between items-center">
-                                <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">Últimas Partidas</span>
-                                <span className="text-xs font-black text-white">{statsAvg.totalGames} Partidas analizadas</span>
+                            <div className="space-y-4 tabular-nums">
+                              <div className="flex justify-between items-center text-xs">
+                                <span className="text-slate-400">Muestra</span>
+                                <span className="font-semibold text-slate-200">
+                                  {statsAvg.totalGames} partidas analizadas
+                                </span>
                               </div>
 
-                              <div className="flex items-center justify-between border-t border-slate-900 pt-3">
+                              <div className="flex items-center justify-between border-t border-white/[0.06] pt-3.5">
                                 <div>
-                                  <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-500">KDA Promedio</span>
-                                  <span className="block text-sm font-black text-white mt-0.5">
-                                    {statsAvg.avgKills} <span className="text-slate-500">/</span> <span className="text-red-400">{statsAvg.avgDeaths}</span> <span className="text-slate-500">/</span> {statsAvg.avgAssists}
+                                  <span className="block text-[11px] text-slate-400">KDA promedio</span>
+                                  <span className="block text-sm font-semibold text-white mt-0.5">
+                                    {statsAvg.avgKills}{' '}
+                                    <span className="text-slate-500">/</span>{' '}
+                                    <span className="text-rose-300">{statsAvg.avgDeaths}</span>{' '}
+                                    <span className="text-slate-500">/</span> {statsAvg.avgAssists}
                                   </span>
                                 </div>
                                 <div className="text-right">
-                                  <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-500">Farm Promedio</span>
-                                  <span className="block text-sm font-black text-emerald-400 mt-0.5">{statsAvg.avgCsMin} CS/min</span>
-                                </div>
-                              </div>
-
-                              <div className="flex items-center justify-between border-t border-slate-900 pt-3">
-                                <div>
-                                  <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-500">Duración Promedio</span>
-                                  <span className="block text-sm font-black text-white mt-0.5">{statsAvg.avgDuration} min</span>
-                                </div>
-                                <div className="text-right">
-                                  <span className="block text-[8px] font-bold uppercase tracking-wider text-slate-500">Rendimiento</span>
-                                  <span className={`block text-sm font-black mt-0.5 ${statsAvg.winrate >= 50 ? 'text-emerald-400' : 'text-orange-400'}`}>
-                                    {statsAvg.winrate}% Winrate
+                                  <span className="block text-[11px] text-slate-400">Farm promedio</span>
+                                  <span className="block text-sm font-semibold text-emerald-300 mt-0.5">
+                                    {statsAvg.avgCsMin} CS/min
                                   </span>
                                 </div>
                               </div>
 
-                              <div className="flex gap-2 justify-center pt-3 border-t border-slate-900">
-                                <a 
-                                  href={`https://www.op.gg/summoners/las/${encodeURIComponent(player.game_name)}-${encodeURIComponent(player.tag_line)}`}
+                              <div className="flex items-center justify-between border-t border-white/[0.06] pt-3.5">
+                                <div>
+                                  <span className="block text-[11px] text-slate-400">Duración media</span>
+                                  <span className="block text-sm font-semibold text-white mt-0.5">
+                                    {statsAvg.avgDuration} min
+                                  </span>
+                                </div>
+                                <div className="text-right">
+                                  <span className="block text-[11px] text-slate-400">Rendimiento</span>
+                                  <span
+                                    className={`block text-sm font-semibold mt-0.5 ${
+                                      statsAvg.winrate >= 50 ? 'text-emerald-300' : 'text-rose-300'
+                                    }`}
+                                  >
+                                    {statsAvg.winrate}% WR
+                                  </span>
+                                </div>
+                              </div>
+
+                              <div className="flex gap-2 justify-center pt-3 border-t border-white/[0.06]">
+                                <a
+                                  href={getOpGgProfileUrl(player.platform, player.game_name, player.tag_line)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[9px] font-black uppercase tracking-widest text-slate-300 py-2 px-3 rounded-lg transition-all"
+                                  className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-lg transition-colors"
                                 >
                                   OP.GG <ExternalLink className="w-3 h-3 text-slate-500" />
                                 </a>
-                                <a 
-                                  href={`https://u.gg/lol/profile/la2/${encodeURIComponent(player.game_name)}-${encodeURIComponent(player.tag_line)}/overview`}
+                                <a
+                                  href={getUGgProfileUrl(player.platform, player.game_name, player.tag_line)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1 bg-slate-900 hover:bg-slate-800 border border-slate-800 text-[9px] font-black uppercase tracking-widest text-slate-300 py-2 px-3 rounded-lg transition-all"
+                                  className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-lg transition-colors"
                                 >
                                   U.GG <ExternalLink className="w-3 h-3 text-slate-500" />
                                 </a>
@@ -613,133 +798,150 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
                             </div>
                           ) : (
                             <div className="text-center py-10">
-                              <span className="text-xs text-slate-500 font-bold uppercase tracking-wider">Aún no hay partidas cargadas</span>
+                              <span className="text-xs text-slate-500">Aún no hay partidas cargadas.</span>
                             </div>
                           )}
                         </div>
 
-                        {/* Panel Derecho: LP Chart */}
-                        <div className="lg:col-span-2 bg-slate-950/40 border border-slate-800/80 rounded-2xl p-5 space-y-4">
-                          <div className="flex items-center justify-between text-xs font-black uppercase tracking-widest text-slate-400">
-                            <span>Historial de Rendimiento</span>
-                            <span>Progreso de LP: <span className="text-emerald-400">{player.current_absolute_lp} LP</span></span>
+                        {/* Right: Individual LP Chart */}
+                        <div className="lg:col-span-2 bg-[#0C0F16] border border-white/[0.07] rounded-xl p-5 space-y-2">
+                          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                            <span className="font-semibold uppercase tracking-[0.12em] text-slate-400">
+                              Historial individual de LP
+                            </span>
+                            <span className="text-slate-400 tabular-nums">
+                              Actual:{' '}
+                              <strong className="text-[#D4AF5A] font-semibold">
+                                {player.current_absolute_lp} LP abs.
+                              </strong>
+                            </span>
                           </div>
-                          <div className="h-[180px]">
-                            <PlayerChart 
-                              data={player.history} 
-                              color={isPositive ? "#34d399" : isNeutral ? "#94a3b8" : "#f87171"} 
-                            />
-                          </div>
+                          <PlayerChart
+                            data={player.history}
+                            color={isPositive ? '#34D399' : isNeutral ? '#D4AF5A' : '#FB7185'}
+                          />
                         </div>
-
                       </div>
 
-                      {/* Historial de Partidas Detallado */}
-                      <div className="space-y-4 pt-8">
-                        <div className="flex items-center gap-2 text-xs font-black uppercase tracking-widest text-slate-400">
-                          <span className="w-2 h-2 rounded-full bg-emerald-500"></span>
-                          <span>Partidas Recientes (SoloQ Challenge)</span>
+                      {/* Match History */}
+                      <div className="space-y-3.5 pt-6">
+                        <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
+                          <span>Partidas recientes (SoloQ)</span>
                         </div>
 
                         {loadingMatches[player.puuid] ? (
-                          <div className="flex flex-col items-center justify-center py-20 bg-slate-950/40 border border-slate-800/80 rounded-2xl gap-3">
-                            <Loader2 className="w-8 h-8 animate-spin text-emerald-400" />
-                            <span className="text-xs font-black uppercase tracking-widest text-slate-500">Conectando con Riot Games API...</span>
+                          <div className="flex flex-col items-center justify-center py-16 bg-[#0C0F16] border border-white/[0.07] rounded-xl gap-3">
+                            <Loader2 className="w-7 h-7 animate-spin text-[#D4AF5A]" />
+                            <span className="text-xs font-medium text-slate-400">
+                              Cargando historial de partidas...
+                            </span>
                           </div>
                         ) : !playerMatches[player.puuid] || playerMatches[player.puuid].length === 0 ? (
-                          <div className="text-center py-16 bg-slate-950/40 border border-slate-800/80 rounded-2xl">
-                            <span className="text-xs text-slate-600 font-bold uppercase tracking-wider">No se encontraron partidas en el servidor</span>
+                          <div className="text-center py-14 bg-[#0C0F16] border border-white/[0.07] rounded-xl">
+                            <span className="text-xs text-slate-500">
+                              No se encontraron partidas recientes.
+                            </span>
                           </div>
                         ) : (
-                          <div className="space-y-3">
+                          <div className="space-y-2.5">
                             {playerMatches[player.puuid].map((m: MatchInfo) => {
                               const matchWin = m.win;
-                              
-                              // Separar los 10 participantes en 2 equipos de 5
                               const team1 = m.participants.slice(0, 5);
                               const team2 = m.participants.slice(5, 10);
 
                               return (
-                                <div 
-                                  key={m.matchId} 
-                                  className={`border rounded-2xl overflow-hidden transition-all duration-300 backdrop-blur-sm grid grid-cols-1 md:grid-cols-[130px_1fr_auto] items-center gap-4 p-4 md:p-5
-                                    ${matchWin 
-                                      ? 'bg-emerald-950/10 hover:bg-emerald-950/15 border-emerald-900/30' 
-                                      : 'bg-red-950/10 hover:bg-red-950/15 border-red-900/30'
-                                    }`}
+                                <div
+                                  key={m.matchId}
+                                  className={`bg-[#0C0F16] hover:bg-[#10141D] border border-l-2 rounded-xl transition-colors grid grid-cols-1 md:grid-cols-[135px_1fr_auto] items-center gap-4 p-4 ${
+                                    matchWin
+                                      ? 'border-emerald-500/20 border-l-emerald-400/80'
+                                      : 'border-rose-500/20 border-l-rose-400/80'
+                                  }`}
                                 >
-                                  
-                                  {/* Columna Izquierda: Resultado y Tiempos */}
-                                  <div className="space-y-1.5 md:border-r border-slate-800/40 md:pr-4">
-                                    <span className={`block text-sm font-black uppercase tracking-wider ${matchWin ? 'text-emerald-400' : 'text-red-400'}`}>
+                                  {/* Result & Timestamps */}
+                                  <div className="space-y-1 md:border-r border-white/[0.06] md:pr-4 tabular-nums">
+                                    <span
+                                      className={`block text-xs font-semibold uppercase tracking-wide ${
+                                        matchWin ? 'text-emerald-300' : 'text-rose-300'
+                                      }`}
+                                    >
                                       {matchWin ? 'Victoria' : 'Derrota'}
                                     </span>
-                                    <span className="block text-[10px] text-slate-400 font-black uppercase tracking-widest">{m.gameMode.replace('CLASSIC', 'SoloQ')}</span>
-                                    <div className="flex items-center gap-2 text-[10px] text-slate-500 font-bold">
+                                    <span className="block text-[11px] text-slate-400 font-medium">
+                                      {m.gameMode.replace('CLASSIC', 'SoloQ')}
+                                    </span>
+                                    <div className="flex items-center gap-1.5 text-[11px] text-slate-500">
                                       <span>{getElapsedTime(m.gameCreation)}</span>
-                                      <span>•</span>
+                                      <span>·</span>
                                       <span>{formatDuration(m.gameDuration)}</span>
                                     </div>
                                   </div>
 
-                                  {/* Columna Central: Champion, KDA, Farm e Items */}
+                                  {/* Champion, KDA, CS & Items */}
                                   <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4 flex-1">
-                                    
-                                    {/* Sub-Panel: Champion Icon + KDA */}
-                                    <div className="flex items-center gap-4">
-                                      {/* Champion Icon redondo */}
-                                      <div className="relative w-12 h-12 rounded-full overflow-hidden border-2 border-slate-800 shrink-0">
+                                    <div className="flex items-center gap-3.5">
+                                      <div className="relative w-11 h-11 rounded-full overflow-hidden border border-white/[0.12] shrink-0 bg-[#0A0D13]">
                                         <img
-                                          src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/${m.championName}.png`}
+                                          src={getChampionIconUrl(ddragonVersion, m.championName)}
                                           alt={m.championName}
-                                          className="w-full h-full object-coverScale"
+                                          className="w-full h-full object-cover"
                                           onError={(e) => {
                                             e.currentTarget.onerror = null;
-                                            e.currentTarget.src = "https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/Aatrox.png";
+                                            e.currentTarget.src = getChampionIconUrl(ddragonVersion, 'Aatrox');
                                           }}
                                         />
                                       </div>
-                                      
-                                      {/* KDA stats */}
-                                      <div>
-                                        <h5 className="font-black text-sm text-white">{m.championName}</h5>
-                                        <div className="text-xs font-black tracking-wider text-slate-300 mt-0.5">
-                                          {m.kills} <span className="text-slate-500">/</span> <span className="text-red-400">{m.deaths}</span> <span className="text-slate-500">/</span> {m.assists}
+
+                                      <div className="tabular-nums">
+                                        <h5 className="font-semibold text-sm text-white">{m.championName}</h5>
+                                        <div className="text-xs font-semibold text-slate-200 mt-0.5">
+                                          {m.kills} <span className="text-slate-500">/</span>{' '}
+                                          <span className="text-rose-300">{m.deaths}</span>{' '}
+                                          <span className="text-slate-500">/</span> {m.assists}
                                         </div>
-                                        <span className="block text-[9px] text-slate-500 font-bold uppercase tracking-wider mt-0.5">Ratio: {m.kda} KDA</span>
+                                        <span className="block text-[11px] text-slate-400 mt-0.5">
+                                          {m.kda} KDA
+                                        </span>
                                       </div>
                                     </div>
 
-                                    {/* Sub-Panel: Farm (CS) */}
-                                    <div className="text-left md:text-center">
-                                      <span className="block text-xs font-black text-slate-300">{m.cs} CS</span>
-                                      <span className="block text-[9px] text-slate-500 font-bold uppercase tracking-wider">
-                                        {((m.cs / (m.gameDuration / 60))).toFixed(1)} CS/min
+                                    <div className="text-left md:text-center tabular-nums">
+                                      <span className="block text-xs font-semibold text-slate-200">
+                                        {m.cs} CS
+                                      </span>
+                                      <span className="block text-[11px] text-slate-400">
+                                        {m.gameDuration > 0
+                                          ? (m.cs / (m.gameDuration / 60)).toFixed(1)
+                                          : '0.0'}{' '}
+                                        CS/min
                                       </span>
                                     </div>
 
-                                    {/* Sub-Panel: Items Grid (official DDragon) */}
-                                    <div className="flex items-center gap-1 bg-slate-950/40 p-2 rounded-xl border border-slate-800/40 shadow-inner">
+                                    {/* Items Grid */}
+                                    <div className="flex items-center gap-1 bg-[#0A0D13] p-1.5 rounded-lg border border-white/[0.06]">
                                       {m.items.map((item: number, idx: number) => {
                                         const isTrinket = idx === 6;
                                         if (item === 0) {
                                           return (
-                                            <div 
-                                              key={idx} 
-                                              className={`w-7 h-7 bg-slate-900/60 border border-slate-800/40 rounded-lg shadow-inner
-                                                ${isTrinket ? 'ml-2 bg-slate-900 border-dashed' : ''}`}
+                                            <div
+                                              key={idx}
+                                              className={`w-7 h-7 bg-[#10141D] border border-white/[0.06] rounded-md ${
+                                                isTrinket ? 'ml-1.5 border-dashed' : ''
+                                              }`}
                                             />
                                           );
                                         }
 
                                         return (
-                                          <div 
-                                            key={idx} 
-                                            className={`relative w-7 h-7 rounded-lg overflow-hidden border border-slate-800/80 shrink-0 shadow
-                                              ${isTrinket ? 'ml-2 border-emerald-900/40' : ''}`}
+                                          <div
+                                            key={idx}
+                                            className={`relative w-7 h-7 rounded-md overflow-hidden border border-white/[0.10] shrink-0 ${
+                                              isTrinket ? 'ml-1.5 border-[#C89B3C]/35' : ''
+                                            }`}
                                           >
                                             <img
-                                              src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/item/${item}.png`}
+                                              src={getItemIconUrl(ddragonVersion, item)}
                                               alt={`Item ${item}`}
                                               className="w-full h-full object-cover"
                                             />
@@ -747,64 +949,64 @@ export default function LeaderboardTable({ lobbyId, isOwner = false }: Leaderboa
                                         );
                                       })}
                                     </div>
-
                                   </div>
 
-                                  {/* Columna Derecha: Equipos (Participantes 5v5) */}
-                                  <div className="hidden lg:grid grid-cols-2 gap-x-6 gap-y-1 text-[9px] font-bold text-slate-400 border-l border-slate-800/40 pl-5 shrink-0 max-w-[280px]">
-                                    
-                                    {/* Team 1 (Azul/Aliados) */}
+                                  {/* 5v5 Teams */}
+                                  <div className="hidden lg:grid grid-cols-2 gap-x-5 gap-y-1 text-[11px] text-slate-400 border-l border-white/[0.06] pl-4 shrink-0 max-w-[290px]">
                                     <div className="space-y-1">
                                       {team1.map((p: ParticipantMatchInfo, idx: number) => (
                                         <div key={idx} className="flex items-center gap-1.5 truncate max-w-[130px]">
                                           <img
-                                            src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/${p.championName}.png`}
+                                            src={getChampionIconUrl(ddragonVersion, p.championName)}
                                             alt={p.championName}
-                                            className="w-3.5 h-3.5 rounded border border-slate-800 shrink-0"
+                                            className="w-3.5 h-3.5 rounded border border-white/[0.10] shrink-0"
                                             onError={(e) => {
                                               e.currentTarget.onerror = null;
-                                              e.currentTarget.src = "https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/Aatrox.png";
+                                              e.currentTarget.src = getChampionIconUrl(ddragonVersion, 'Aatrox');
                                             }}
                                           />
-                                          <span className={`truncate ${p.isCurrent ? 'font-black text-emerald-400' : 'text-slate-500'}`}>
+                                          <span
+                                            className={`truncate ${
+                                              p.isCurrent ? 'font-semibold text-[#D4AF5A]' : 'text-slate-400'
+                                            }`}
+                                          >
                                             {p.gameName}
                                           </span>
                                         </div>
                                       ))}
                                     </div>
 
-                                    {/* Team 2 (Rojo/Enemigos) */}
                                     <div className="space-y-1">
                                       {team2.map((p: ParticipantMatchInfo, idx: number) => (
                                         <div key={idx} className="flex items-center gap-1.5 truncate max-w-[130px]">
                                           <img
-                                            src={`https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/${p.championName}.png`}
+                                            src={getChampionIconUrl(ddragonVersion, p.championName)}
                                             alt={p.championName}
-                                            className="w-3.5 h-3.5 rounded border border-slate-800 shrink-0"
+                                            className="w-3.5 h-3.5 rounded border border-white/[0.10] shrink-0"
                                             onError={(e) => {
                                               e.currentTarget.onerror = null;
-                                              e.currentTarget.src = "https://ddragon.leagueoflegends.com/cdn/14.3.1/img/champion/Aatrox.png";
+                                              e.currentTarget.src = getChampionIconUrl(ddragonVersion, 'Aatrox');
                                             }}
                                           />
-                                          <span className={`truncate ${p.isCurrent ? 'font-black text-emerald-400' : 'text-slate-500'}`}>
+                                          <span
+                                            className={`truncate ${
+                                              p.isCurrent ? 'font-semibold text-[#D4AF5A]' : 'text-slate-400'
+                                            }`}
+                                          >
                                             {p.gameName}
                                           </span>
                                         </div>
                                       ))}
                                     </div>
-
                                   </div>
-
                                 </div>
                               );
                             })}
                           </div>
                         )}
                       </div>
-
                     </div>
                   )}
-
                 </div>
               );
             })
