@@ -29,8 +29,8 @@ import { getLobbyPlayers, getLobbyRefreshStatus, removePlayerFromLobby } from '@
 import { getDict, type Locale } from '@/lib/i18n';
 import type { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
 import {
-  formatCooldownPolicyEs,
-  formatLastUpdatedEs,
+  formatCooldownPolicy,
+  formatLastUpdated,
   formatRemainingCooldownEs,
   type RefreshCooldownStatus,
 } from '@/lib/refresh-policy';
@@ -347,6 +347,11 @@ export default function LeaderboardTable({
     const mins = Math.floor(diff / 60000);
     const hours = Math.floor(mins / 60);
     const days = Math.floor(hours / 24);
+    if (locale === 'en') {
+      if (days > 0) return `${days}d ago`;
+      if (hours > 0) return `${hours}h ago`;
+      return `${Math.max(0, mins)}m ago`;
+    }
     if (days > 0) return `Hace ${days}d`;
     if (hours > 0) return `Hace ${hours}h`;
     return `Hace ${Math.max(0, mins)}m`;
@@ -411,18 +416,20 @@ export default function LeaderboardTable({
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-white/[0.06]">
             <div className="flex items-center gap-2">
               <UserPlus className="w-4 h-4 text-[#D4AF5A]" />
-              <h3 className="font-display font-bold uppercase tracking-[0.06em] text-base text-white">Añadir invocador</h3>
+              <h3 className="font-display font-bold uppercase tracking-[0.06em] text-base text-white">
+                {t.addSummoner}
+              </h3>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
               <div className="flex items-center gap-1.5">
                 <span className="inline-block w-1.5 h-1.5 rounded-full bg-emerald-400" />
-                <span>{formatLastUpdatedEs(refreshStatus?.lastRefreshedAt ?? null, currentTimeMs)}</span>
+                <span>{formatLastUpdated(refreshStatus?.lastRefreshedAt ?? null, locale, currentTimeMs)}</span>
               </div>
               <span className="text-slate-700">·</span>
               <div className="flex items-center gap-1.5 text-slate-400">
                 <Calendar className="w-3.5 h-3.5 text-[#D4AF5A]" />
-                <span>{localTime || 'Cargando...'}</span>
+                <span>{localTime || t.loading}</span>
               </div>
             </div>
           </div>
@@ -435,10 +442,10 @@ export default function LeaderboardTable({
               <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500 group-focus-within:text-[#D4AF5A] transition-colors" />
               <input
                 type="text"
-                placeholder="Nombre de Invocador (ej. JugadorEjemplo)"
+                placeholder={t.summonerPlaceholder}
                 value={gameName}
                 onChange={(e) => setGameName(e.target.value)}
-                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-10 pr-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors"
+                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-sm py-2.5 pl-10 pr-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]/60 transition-colors"
                 required
               />
             </div>
@@ -451,7 +458,7 @@ export default function LeaderboardTable({
                 placeholder="Tag"
                 value={tagLine}
                 onChange={(e) => setTagLine(e.target.value)}
-                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-7 pr-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors uppercase"
+                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-sm py-2.5 pl-7 pr-3 text-sm text-white placeholder:text-slate-500 focus:outline-none focus:border-[#C89B3C]/60 transition-colors uppercase"
                 required
               />
             </div>
@@ -472,7 +479,7 @@ export default function LeaderboardTable({
               disabled={isLoading}
               className="bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-display font-bold uppercase tracking-[0.06em] text-sm py-2.5 px-5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
             >
-              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Añadir'}
+              {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : t.add}
             </button>
           </form>
 
@@ -505,7 +512,7 @@ export default function LeaderboardTable({
             <div className="pt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1.5 text-slate-300">
                 <Clock className="w-3.5 h-3.5 text-[#D4AF5A]" />
-                {formatLastUpdatedEs(refreshStatus?.lastRefreshedAt ?? null, currentTimeMs)}
+                {formatLastUpdated(refreshStatus?.lastRefreshedAt ?? null, locale, currentTimeMs)}
               </span>
               {refreshStatus && (
                 <>
@@ -513,7 +520,7 @@ export default function LeaderboardTable({
                   <span className="text-slate-400">
                     {t.cooldownLabel}{' '}
                     <strong className="text-slate-200 font-semibold">
-                      {formatCooldownPolicyEs(refreshStatus.cooldownMinutes)}
+                      {formatCooldownPolicy(refreshStatus.cooldownMinutes, locale)}
                     </strong>
                   </span>
                 </>
@@ -536,17 +543,17 @@ export default function LeaderboardTable({
                 {cooldown > 0 ? (
                   <>
                     <Timer className="w-4 h-4 text-[#D4AF5A]" />
-                    Espera {formatRemainingCooldownEs(cooldown)}
+                    {t.waitPrefix} {formatRemainingCooldownEs(cooldown)}
                   </>
                 ) : isRefreshing ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    Actualizando...
+                    {t.refreshing}
                   </>
                 ) : (
                   <>
                     <RefreshCw className="w-4 h-4" />
-                    Actualizar
+                    {t.refresh}
                   </>
                 )}
               </button>
@@ -566,12 +573,10 @@ export default function LeaderboardTable({
               <Loader2 className="w-9 h-9 animate-spin text-[#D4AF5A]" />
             </div>
           ) : sortedPlayers.length === 0 ? (
-            <div className="py-20 text-center bg-[#10141D] rounded-2xl border border-white/[0.08] px-4">
-              <p className="text-slate-300 font-semibold text-base">No hay jugadores en el ranking.</p>
+            <div className="py-20 text-center bg-[#10141D] rounded-sm border border-white/[0.08] px-4">
+              <p className="text-slate-300 font-semibold text-base">{t.noPlayersTitle}</p>
               <p className="text-slate-500 text-sm mt-1">
-                {isOwner
-                  ? 'Añade uno usando el formulario de arriba.'
-                  : 'El creador de la sala aún no ha añadido invocadores.'}
+                {isOwner ? t.noPlayersOwner : t.noPlayersGuest}
               </p>
             </div>
           ) : (
@@ -599,16 +604,16 @@ export default function LeaderboardTable({
                 if (last > prev && prev > prev2) {
                   statusBadge = {
                     type: 'streak',
-                    label: 'En racha',
+                    label: t.badgeStreak,
                     style: 'bg-[#C89B3C]/10 border-[#C89B3C]/25 text-[#D4AF5A]',
-                    desc: 'Subiendo LP de forma consistente en sus últimos registros.',
+                    desc: t.badgeStreakDesc,
                   };
                 } else if (last < prev && prev < prev2) {
                   statusBadge = {
                     type: 'cold',
-                    label: 'Racha fría',
+                    label: t.badgeCold,
                     style: 'bg-sky-500/[0.08] border-sky-500/20 text-sky-300',
-                    desc: 'Acumula varias caídas consecutivas en SoloQ.',
+                    desc: t.badgeColdDesc,
                   };
                 }
               }
@@ -617,16 +622,16 @@ export default function LeaderboardTable({
                 if (delta >= 80) {
                   statusBadge = {
                     type: 'climbing',
-                    label: 'En subida',
+                    label: t.badgeClimbing,
                     style: 'bg-emerald-500/[0.08] border-emerald-500/20 text-emerald-300',
-                    desc: 'Fuerte ganancia acumulada de LP en esta sala.',
+                    desc: t.badgeClimbingDesc,
                   };
                 } else if (delta <= -80) {
                   statusBadge = {
                     type: 'falling',
-                    label: 'En baja',
+                    label: t.badgeFalling,
                     style: 'bg-rose-500/[0.08] border-rose-500/20 text-rose-300',
-                    desc: 'Descenso acumulado de LP en esta sala.',
+                    desc: t.badgeFallingDesc,
                   };
                 }
               }
@@ -775,29 +780,29 @@ export default function LeaderboardTable({
                       {/* Averages + Individual Chart */}
                       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5 pt-5">
                         {/* Left: Averages */}
-                        <div className="bg-[#0C0F16] border border-white/[0.07] rounded-xl p-5 space-y-4">
+                        <div className="bg-[#0C0F16] border border-white/[0.07] rounded-sm p-5 space-y-4">
                           <h4 className="text-xs font-semibold uppercase tracking-[0.12em] text-slate-400 flex items-center gap-2">
                             <Award className="w-4 h-4 text-[#D4AF5A]" />
-                            Promedios recientes
+                            {t.recentAverages}
                           </h4>
 
                           {loadingMatches[player.puuid] ? (
                             <div className="flex flex-col items-center justify-center py-10 gap-2">
                               <Loader2 className="w-6 h-6 animate-spin text-[#D4AF5A]" />
-                              <span className="text-xs text-slate-500">Calculando promedios...</span>
+                              <span className="text-xs text-slate-500">{t.calculatingAverages}</span>
                             </div>
                           ) : statsAvg ? (
                             <div className="space-y-4 tabular-nums">
                               <div className="flex justify-between items-center text-xs">
-                                <span className="text-slate-400">Muestra</span>
+                                <span className="text-slate-400">{t.sample}</span>
                                 <span className="font-semibold text-slate-200">
-                                  {statsAvg.totalGames} partidas analizadas
+                                  {statsAvg.totalGames} {t.gamesAnalyzed}
                                 </span>
                               </div>
 
                               <div className="flex items-center justify-between border-t border-white/[0.06] pt-3.5">
                                 <div>
-                                  <span className="block text-[11px] text-slate-400">KDA promedio</span>
+                                  <span className="block text-[11px] text-slate-400">{t.avgKda}</span>
                                   <span className="block text-sm font-semibold text-white mt-0.5">
                                     {statsAvg.avgKills}{' '}
                                     <span className="text-slate-500">/</span>{' '}
@@ -806,7 +811,7 @@ export default function LeaderboardTable({
                                   </span>
                                 </div>
                                 <div className="text-right">
-                                  <span className="block text-[11px] text-slate-400">Farm promedio</span>
+                                  <span className="block text-[11px] text-slate-400">{t.avgFarm}</span>
                                   <span className="block text-sm font-semibold text-emerald-300 mt-0.5">
                                     {statsAvg.avgCsMin} CS/min
                                   </span>
@@ -815,13 +820,13 @@ export default function LeaderboardTable({
 
                               <div className="flex items-center justify-between border-t border-white/[0.06] pt-3.5">
                                 <div>
-                                  <span className="block text-[11px] text-slate-400">Duración media</span>
+                                  <span className="block text-[11px] text-slate-400">{t.avgDuration}</span>
                                   <span className="block text-sm font-semibold text-white mt-0.5">
                                     {statsAvg.avgDuration} min
                                   </span>
                                 </div>
                                 <div className="text-right">
-                                  <span className="block text-[11px] text-slate-400">Rendimiento</span>
+                                  <span className="block text-[11px] text-slate-400">{t.performance}</span>
                                   <span
                                     className={`block text-sm font-semibold mt-0.5 ${
                                       statsAvg.winrate >= 50 ? 'text-emerald-300' : 'text-rose-300'
@@ -837,7 +842,7 @@ export default function LeaderboardTable({
                                   href={getOpGgProfileUrl(player.platform, player.game_name, player.tag_line)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-lg transition-colors"
+                                  className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-sm transition-colors"
                                 >
                                   OP.GG <ExternalLink className="w-3 h-3 text-slate-500" />
                                 </a>
@@ -845,7 +850,7 @@ export default function LeaderboardTable({
                                   href={getUGgProfileUrl(player.platform, player.game_name, player.tag_line)}
                                   target="_blank"
                                   rel="noopener noreferrer"
-                                  className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-lg transition-colors"
+                                  className="inline-flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-medium text-slate-300 hover:text-white py-1.5 px-3 rounded-sm transition-colors"
                                 >
                                   U.GG <ExternalLink className="w-3 h-3 text-slate-500" />
                                 </a>
@@ -853,19 +858,19 @@ export default function LeaderboardTable({
                             </div>
                           ) : (
                             <div className="text-center py-10">
-                              <span className="text-xs text-slate-500">Aún no hay partidas cargadas.</span>
+                              <span className="text-xs text-slate-500">{t.noMatchesYet}</span>
                             </div>
                           )}
                         </div>
 
                         {/* Right: Individual LP Chart */}
-                        <div className="lg:col-span-2 bg-[#0C0F16] border border-white/[0.07] rounded-xl p-5 space-y-2">
+                        <div className="lg:col-span-2 bg-[#0C0F16] border border-white/[0.07] rounded-sm p-5 space-y-2">
                           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
                             <span className="font-semibold uppercase tracking-[0.12em] text-slate-400">
-                              Historial individual de LP
+                              {t.individualLpHistory}
                             </span>
                             <span className="text-slate-400 tabular-nums">
-                              Actual:{' '}
+                              {t.currentLabel}{' '}
                               <strong className="text-[#D4AF5A] font-semibold">
                                 {player.current_absolute_lp} LP abs.
                               </strong>
@@ -882,20 +887,20 @@ export default function LeaderboardTable({
                       <div className="space-y-3.5 pt-6">
                         <div className="flex items-center gap-2 text-xs font-semibold uppercase tracking-[0.12em] text-slate-400">
                           <span className="w-1.5 h-1.5 rounded-full bg-[#C89B3C]" />
-                          <span>Partidas recientes (SoloQ)</span>
+                          <span>{t.recentMatchesTitle}</span>
                         </div>
 
                         {loadingMatches[player.puuid] ? (
-                          <div className="flex flex-col items-center justify-center py-16 bg-[#0C0F16] border border-white/[0.07] rounded-xl gap-3">
+                          <div className="flex flex-col items-center justify-center py-16 bg-[#0C0F16] border border-white/[0.07] rounded-sm gap-3">
                             <Loader2 className="w-7 h-7 animate-spin text-[#D4AF5A]" />
                             <span className="text-xs font-medium text-slate-400">
-                              Cargando historial de partidas...
+                              {t.loadingMatches}
                             </span>
                           </div>
                         ) : !playerMatches[player.puuid] || playerMatches[player.puuid].length === 0 ? (
-                          <div className="text-center py-14 bg-[#0C0F16] border border-white/[0.07] rounded-xl">
+                          <div className="text-center py-14 bg-[#0C0F16] border border-white/[0.07] rounded-sm">
                             <span className="text-xs text-slate-500">
-                              No se encontraron partidas recientes.
+                              {t.noRecentMatches}
                             </span>
                           </div>
                         ) : (
@@ -908,7 +913,7 @@ export default function LeaderboardTable({
                               return (
                                 <div
                                   key={m.matchId}
-                                  className={`bg-[#0C0F16] hover:bg-[#10141D] border border-l-2 rounded-xl transition-colors grid grid-cols-1 md:grid-cols-[135px_1fr_auto] items-center gap-4 p-4 ${
+                                  className={`bg-[#0C0F16] hover:bg-[#10141D] border border-l-2 rounded-sm transition-colors grid grid-cols-1 md:grid-cols-[135px_1fr_auto] items-center gap-4 p-4 ${
                                     matchWin
                                       ? 'border-emerald-500/20 border-l-emerald-400/80'
                                       : 'border-rose-500/20 border-l-rose-400/80'
@@ -921,7 +926,7 @@ export default function LeaderboardTable({
                                         matchWin ? 'text-emerald-300' : 'text-rose-300'
                                       }`}
                                     >
-                                      {matchWin ? 'Victoria' : 'Derrota'}
+                                      {matchWin ? t.victory : t.defeat}
                                     </span>
                                     <span className="block text-[11px] text-slate-400 font-medium">
                                       {m.gameMode.replace('CLASSIC', 'SoloQ')}

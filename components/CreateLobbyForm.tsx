@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useMemo, useRef } from 'react';
+import { useState, useMemo, useRef, useEffect, useSyncExternalStore } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ClipboardPaste, Loader2, Plus, X } from 'lucide-react';
 import { createLobby } from '@/app/actions/lobby-actions';
@@ -34,6 +34,30 @@ interface CreateLobbyFormProps {
 }
 
 const MAX_PLAYER_OPTIONS = [10, 20] as const;
+const DRAFT_STORAGE_KEY = 'soloq_new_lobby_draft_v1';
+const emptySubscribe = () => () => {};
+
+interface StoredLobbyDraft {
+  name?: string;
+  scoringMode?: LobbyScoringMode;
+  visibility?: LobbyVisibility;
+  durationPreset?: DurationPreset;
+  customStartDate?: string;
+  customEndDate?: string;
+  maxPlayers?: number;
+  selectedPlatform?: RiotPlatform;
+  participants?: DraftParticipant[];
+}
+
+function parseStoredDraft(raw: string | null): StoredLobbyDraft | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as StoredLobbyDraft;
+    return parsed && typeof parsed === 'object' ? parsed : null;
+  } catch {
+    return null;
+  }
+}
 
 function toLocalDateInputValue(date: Date): string {
   const year = date.getFullYear();
@@ -59,25 +83,97 @@ function formatShortDate(isoDate: string, locale: Locale): string {
 }
 
 export default function CreateLobbyForm({ locale = 'es' }: CreateLobbyFormProps) {
+  const isClient = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const initialDraft = useMemo(() => {
+    if (!isClient) return null;
+    try {
+      return parseStoredDraft(window.sessionStorage.getItem(DRAFT_STORAGE_KEY));
+    } catch {
+      return null;
+    }
+  }, [isClient]);
+
+  return (
+    <CreateLobbyFormInner
+      key={isClient ? 'hydrated' : 'ssr'}
+      locale={locale}
+      initialDraft={initialDraft}
+    />
+  );
+}
+
+function CreateLobbyFormInner({
+  locale,
+  initialDraft,
+}: {
+  locale: Locale;
+  initialDraft: StoredLobbyDraft | null;
+}) {
   const router = useRouter();
   const t = getDict(locale).create;
   const todayStr = useMemo(() => toLocalDateInputValue(new Date()), []);
   const tagInputRef = useRef<HTMLInputElement>(null);
 
-  const [name, setName] = useState('');
-  const [scoringMode, setScoringMode] = useState<LobbyScoringMode>('lp_delta');
-  const [visibility, setVisibility] = useState<LobbyVisibility>('public');
-  const [durationPreset, setDurationPreset] = useState<DurationPreset>(14);
-  const [customStartDate, setCustomStartDate] = useState(() => todayStr);
-  const [customEndDate, setCustomEndDate] = useState(() =>
-    toLocalDateInputValue(addDays(new Date(), 14)),
+  const [name, setName] = useState(() => initialDraft?.name ?? '');
+  const [scoringMode, setScoringMode] = useState<LobbyScoringMode>(
+    () => (initialDraft?.scoringMode === 'absolute_elo' ? 'absolute_elo' : 'lp_delta'),
   );
-  const [maxPlayers, setMaxPlayers] = useState<number>(10);
+  const [visibility, setVisibility] = useState<LobbyVisibility>(() =>
+    initialDraft?.visibility === 'unlisted' || initialDraft?.visibility === 'private'
+      ? initialDraft.visibility
+      : 'public',
+  );
+  const [durationPreset, setDurationPreset] = useState<DurationPreset>(
+    () => initialDraft?.durationPreset ?? 14,
+  );
+  const [customStartDate, setCustomStartDate] = useState(
+    () => initialDraft?.customStartDate || todayStr,
+  );
+  const [customEndDate, setCustomEndDate] = useState(
+    () => initialDraft?.customEndDate || toLocalDateInputValue(addDays(new Date(), 14)),
+  );
+  const [maxPlayers, setMaxPlayers] = useState<number>(() =>
+    initialDraft?.maxPlayers === 20 ? 20 : 10,
+  );
 
   const [gameNameInput, setGameNameInput] = useState('');
   const [tagLineInput, setTagLineInput] = useState('');
-  const [selectedPlatform, setSelectedPlatform] = useState<RiotPlatform>(DEFAULT_RIOT_PLATFORM);
-  const [participants, setParticipants] = useState<DraftParticipant[]>([]);
+  const [selectedPlatform, setSelectedPlatform] = useState<RiotPlatform>(
+    () => initialDraft?.selectedPlatform ?? DEFAULT_RIOT_PLATFORM,
+  );
+  const [participants, setParticipants] = useState<DraftParticipant[]>(() =>
+    Array.isArray(initialDraft?.participants) ? initialDraft.participants : [],
+  );
+
+  // Persist draft automatically in sessionStorage so returning from Magic Link keeps all entered data
+  useEffect(() => {
+    try {
+      const payload: StoredLobbyDraft = {
+        name,
+        scoringMode,
+        visibility,
+        durationPreset,
+        customStartDate,
+        customEndDate,
+        maxPlayers,
+        selectedPlatform,
+        participants,
+      };
+      window.sessionStorage.setItem(DRAFT_STORAGE_KEY, JSON.stringify(payload));
+    } catch {
+      // Ignore storage quota/privacy mode errors
+    }
+  }, [
+    name,
+    scoringMode,
+    visibility,
+    durationPreset,
+    customStartDate,
+    customEndDate,
+    maxPlayers,
+    selectedPlatform,
+    participants,
+  ]);
 
   const [showBulkPaste, setShowBulkPaste] = useState(false);
   const [bulkText, setBulkText] = useState('');
@@ -340,6 +436,11 @@ export default function CreateLobbyForm({ locale = 'es' }: CreateLobbyFormProps)
         visibility,
         players: serializedPlayers,
       });
+      try {
+        window.sessionStorage.removeItem(DRAFT_STORAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       router.push(`/lobbies/${lobbyId}`);
     } catch (err: unknown) {
       const message = err instanceof Error ? err.message : 'Error creating room.';

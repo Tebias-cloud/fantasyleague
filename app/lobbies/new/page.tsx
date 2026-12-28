@@ -1,13 +1,14 @@
 import Link from 'next/link';
-import { ArrowLeft } from 'lucide-react';
+import { ArrowLeft, Mail } from 'lucide-react';
 import CreateLobbyForm from '@/components/CreateLobbyForm';
+import { getAuthUser } from '@/lib/auth';
 import { getDict } from '@/lib/i18n';
 import { getServerLocale } from '@/lib/i18n-server';
 
 export const dynamic = 'force-dynamic';
 
 export default async function NewLobbyPage() {
-  const locale = await getServerLocale();
+  const [user, locale] = await Promise.all([getAuthUser(), getServerLocale()]);
   const t = getDict(locale).create;
 
   return (
@@ -34,6 +35,13 @@ export default async function NewLobbyPage() {
             <p className="text-sm text-slate-400">{t.subtitle}</p>
           </div>
         </div>
+
+        {!user && (
+          <div className="flex items-center gap-2.5 bg-[#10141D] border border-white/[0.08] border-l-2 border-l-[#C89B3C] rounded-sm px-3.5 py-2.5 text-xs text-slate-300">
+            <Mail className="w-3.5 h-3.5 text-[#D4AF5A] shrink-0" />
+            <span>{t.guestNotice}</span>
+          </div>
+        )}
 
         <CreateLobbyForm locale={locale} />
       </div>

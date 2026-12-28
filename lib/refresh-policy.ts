@@ -112,38 +112,51 @@ export function evaluateRefreshCooldown(options: {
   };
 }
 
-/**
- * Formats an ISO timestamp as "Última actualización hace X min" (or hours when >= 60 min).
- */
-export function formatLastUpdatedEs(isoTimestamp: string | null, nowMs: number = Date.now()): string {
+export function formatLastUpdated(
+  isoTimestamp: string | null,
+  locale: 'es' | 'en' = 'es',
+  nowMs: number = Date.now(),
+): string {
+  const isEn = locale === 'en';
   if (!isoTimestamp) {
-    return 'Sin actualizaciones recientes';
+    return isEn ? 'No recent updates' : 'Sin actualizaciones recientes';
   }
 
   const parsedMs = Date.parse(isoTimestamp);
   if (Number.isNaN(parsedMs)) {
-    return 'Sin actualizaciones recientes';
+    return isEn ? 'No recent updates' : 'Sin actualizaciones recientes';
   }
 
   const diffMinutes = Math.max(0, Math.floor((nowMs - parsedMs) / 60000));
 
   if (diffMinutes < 1) {
-    return 'Última actualización hace menos de 1 min';
+    return isEn ? 'Updated less than 1 min ago' : 'Última actualización hace menos de 1 min';
   }
   if (diffMinutes < 60) {
-    return `Última actualización hace ${diffMinutes} min`;
+    return isEn
+      ? `Updated ${diffMinutes} min ago`
+      : `Última actualización hace ${diffMinutes} min`;
   }
 
   const hours = Math.floor(diffMinutes / 60);
   const remMinutes = diffMinutes % 60;
   if (hours < 24) {
+    if (isEn) {
+      return remMinutes > 0
+        ? `Updated ${hours}h ${remMinutes}m ago`
+        : `Updated ${hours}h ago`;
+    }
     return remMinutes > 0
       ? `Última actualización hace ${hours} h ${remMinutes} min`
       : `Última actualización hace ${hours} h`;
   }
 
   const days = Math.floor(hours / 24);
-  return `Última actualización hace ${days} d`;
+  return isEn ? `Updated ${days}d ago` : `Última actualización hace ${days} d`;
+}
+
+export function formatLastUpdatedEs(isoTimestamp: string | null, nowMs: number = Date.now()): string {
+  return formatLastUpdated(isoTimestamp, 'es', nowMs);
 }
 
 /**
@@ -164,10 +177,20 @@ export function formatRemainingCooldownEs(remainingSeconds: number): string {
   return `${seconds}s`;
 }
 
-export function formatCooldownPolicyEs(cooldownMinutes: number): string {
+export function formatCooldownPolicy(
+  cooldownMinutes: number,
+  locale: 'es' | 'en' = 'es',
+): string {
   if (cooldownMinutes >= 60 && cooldownMinutes % 60 === 0) {
     const hours = cooldownMinutes / 60;
+    if (locale === 'en') {
+      return `${hours} ${hours === 1 ? 'hour' : 'hours'}`;
+    }
     return `${hours} ${hours === 1 ? 'hora' : 'horas'}`;
   }
   return `${cooldownMinutes} min`;
+}
+
+export function formatCooldownPolicyEs(cooldownMinutes: number): string {
+  return formatCooldownPolicy(cooldownMinutes, 'es');
 }

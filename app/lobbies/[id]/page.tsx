@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import LeaderboardTable from '@/components/LeaderboardTable';
 import LobbyPodium from '@/components/LobbyPodium';
 import LobbyViewTracker from '@/components/LobbyViewTracker';
@@ -33,6 +34,60 @@ export const dynamic = 'force-dynamic';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
 const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholder-anon-key';
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}): Promise<Metadata> {
+  const { id } = await params;
+  const demo = getDemoLobbyById(id);
+
+  let name: string | null = demo?.name ?? null;
+  let visibility = demo ? demo.visibility : 'public';
+  let scoringMode = demo ? demo.settings.scoringMode : 'lp_delta';
+
+  if (!demo && hasConfiguredSupabase()) {
+    const { data } = await supabase
+      .from('lobbies')
+      .select('name, visibility, settings')
+      .eq('id', id)
+      .maybeSingle();
+    if (data?.name) {
+      name = data.name;
+      visibility = normalizeVisibility(data.visibility);
+      scoringMode = normalizeScoringMode((data.settings as LobbySettings | null)?.scoringMode);
+    }
+  }
+
+  if (!name) {
+    return { title: 'SoloQ Race — Standings' };
+  }
+
+  const title = `${name} — SoloQ Race`;
+  const description =
+    visibility === 'private'
+      ? 'Private SoloQ Race room on SoloQ Race.'
+      : scoringMode === 'absolute_elo'
+        ? `Live SoloQ standings ranked by Highest ELO for ${name} on SoloQ Race.`
+        : `Live SoloQ standings ranked by LP Gained for ${name} on SoloQ Race.`;
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      url: `/lobbies/${id}`,
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+    },
+  };
+}
 
 export default async function LobbyPage({ params }: { params: Promise<{ id: string }> }) {
   const [{ id }, locale] = await Promise.all([params, getServerLocale()]);

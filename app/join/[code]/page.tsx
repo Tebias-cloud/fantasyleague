@@ -1,3 +1,4 @@
+import type { Metadata } from 'next';
 import Link from 'next/link';
 import { createClient } from '@supabase/supabase-js';
 import { ArrowLeft, Calendar, Trophy, Users } from 'lucide-react';
@@ -21,6 +22,57 @@ export const dynamic = 'force-dynamic';
 const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || 'https://placeholder.supabase.co';
 const supabaseServiceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY || 'placeholder-service-role-key';
 const supabaseAdmin = createClient(supabaseUrl, supabaseServiceRoleKey);
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ code: string }>;
+}): Promise<Metadata> {
+  const { code: rawCode } = await params;
+  const code = normalizeInviteCode(rawCode);
+  const demo = getDemoLobbyByInviteCode(code);
+
+  let name: string | null = demo?.name ?? null;
+  let visibility = demo ? demo.visibility : 'public';
+
+  if (!demo && code && hasConfiguredSupabaseAdmin()) {
+    const { data } = await supabaseAdmin
+      .from('lobbies')
+      .select('name, visibility')
+      .eq('invite_code', code)
+      .maybeSingle();
+    if (data?.name) {
+      name = data.name;
+      visibility = normalizeVisibility(data.visibility);
+    }
+  }
+
+  if (!name) {
+    return { title: 'Invite — SoloQ Race' };
+  }
+
+  const title = `Join ${name} — SoloQ Race`;
+  const description =
+    visibility === 'private'
+      ? `You were invited to join a private SoloQ Race room (${name}).`
+      : `Join ${name} on SoloQ Race and compete for SoloQ LP gains with your squad.`;
+
+  return {
+    title,
+    description,
+    openGraph: {
+      title,
+      description,
+      url: `/join/${code}`,
+      type: 'website',
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+    },
+  };
+}
 
 export default async function JoinLobbyPage({
   params,

@@ -17,9 +17,23 @@ const barlowCondensed = Barlow_Condensed({
   display: "swap",
 });
 
+const siteUrl = process.env.NEXT_PUBLIC_SITE_URL || "https://soloqrace.vercel.app";
+
 export const metadata: Metadata = {
+  metadataBase: new URL(siteUrl),
   title: "SoloQ Race — League of Legends Standings",
-  description: "Compite gratis con tus amigos para ver quién sube más ELO en SoloQ de League of Legends.",
+  description: "Track SoloQ LP gains, streaks, and match history with your friends in League of Legends.",
+  openGraph: {
+    siteName: "SoloQ Race",
+    type: "website",
+    title: "SoloQ Race — League of Legends Standings",
+    description: "Track SoloQ LP gains, streaks, and match history with your friends in League of Legends.",
+  },
+  twitter: {
+    card: "summary_large_image",
+    title: "SoloQ Race — League of Legends Standings",
+    description: "Track SoloQ LP gains, streaks, and match history with your friends in League of Legends.",
+  },
 };
 
 export default function RootLayout({

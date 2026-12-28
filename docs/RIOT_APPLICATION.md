@@ -9,14 +9,15 @@ This document contains copy-paste-ready technical answers for the **Riot Develop
 Before clicking **Submit** on https://developer.riotgames.com/:
 
 - [ ] Deploy the app to Vercel with `NEXT_PUBLIC_DEMO_MODE=true` while the Production Key is pending review (never use a Development or Personal key for public consumption).
-- [ ] Replace `public/riot.txt` with the exact verification token generated in the Riot Developer Portal and verify `https://<YOUR_DOMAIN>/riot.txt` returns HTTP `200` with plain text.
+- [ ] Replace `public/riot.txt` with the exact verification token generated in the Riot Developer Portal and verify `https://soloqrace.vercel.app/riot.txt` returns HTTP `200` with plain text.
 - [ ] Confirm public unauthenticated access to:
-  - `https://<YOUR_DOMAIN>/` (Home directory with instant search and Most Visited public rooms)
-  - `https://<YOUR_DOMAIN>/lobbies` (Full public lobby directory)
-  - `https://<YOUR_DOMAIN>/lobbies/new` (Streamlined lobby creation flow)
-  - `https://<YOUR_DOMAIN>/lobbies/demo-soloq-challenge` (Complete public showcase lobby with rankings, 3-mode ELO chart, and match history)
-  - `https://<YOUR_DOMAIN>/terms` (Terms of Service)
-  - `https://<YOUR_DOMAIN>/privacy` (Privacy Policy)
+  - `https://soloqrace.vercel.app/` (Home directory with instant search and Most Visited public rooms)
+  - `https://soloqrace.vercel.app/lobbies` (Full public lobby directory)
+  - `https://soloqrace.vercel.app/lobbies/new` (Streamlined lobby creation flow)
+  - `https://soloqrace.vercel.app/lobbies/demo-soloq-challenge` (Complete public showcase lobby with rankings, 3-mode ELO chart, and match history)
+  - `https://soloqrace.vercel.app/join/soloq26x` (Public invite link preview)
+  - `https://soloqrace.vercel.app/terms` (Terms of Service)
+  - `https://soloqrace.vercel.app/privacy` (Privacy Policy)
 - [ ] Confirm the global footer displays the verbatim Riot Games Legal Jibber Jabber disclaimer for **SoloQ Race** on every page.
 
 ---
@@ -24,11 +25,11 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 ## 1. Basic Application Details (Template)
 
 - **Product Name:** `SoloQ Race`
-- **Product URL:** `https://<YOUR_DOMAIN>`
-- **Public Reviewer Demo URL:** `https://<YOUR_DOMAIN>/lobbies/demo-soloq-challenge`
-- **Terms of Service URL:** `https://<YOUR_DOMAIN>/terms`
-- **Privacy Policy URL:** `https://<YOUR_DOMAIN>/privacy`
-- **Domain Verification File:** `https://<YOUR_DOMAIN>/riot.txt`
+- **Product URL:** `https://soloqrace.vercel.app`
+- **Public Reviewer Demo URL:** `https://soloqrace.vercel.app/lobbies/demo-soloq-challenge`
+- **Terms of Service URL:** `https://soloqrace.vercel.app/terms`
+- **Privacy Policy URL:** `https://soloqrace.vercel.app/privacy`
+- **Domain Verification File:** `https://soloqrace.vercel.app/riot.txt`
 - **Game:** League of Legends
 - **Monetization:** 100% Free community tool (no payments, no paid tiers, no ads, no prizes or wagering).
 - **Regions Supported:** Primary launch regions: Americas (`LA2`, `LA1`, `NA1`, `BR1`), with multi-region routing architecture supporting Europe (`EUW1`, `EUN1`, `TR1`, `RU`), Asia (`KR`, `JP1`), and SEA (`OC1`, `SG2`, `TW2`, `VN2`).

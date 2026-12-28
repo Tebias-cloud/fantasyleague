@@ -1,7 +1,12 @@
 import Link from 'next/link';
 import { Trophy } from 'lucide-react';
+import { getDict } from '@/lib/i18n';
+import { getServerLocale } from '@/lib/i18n-server';
 
-export default function Footer() {
+export default async function Footer() {
+  const locale = await getServerLocale();
+  const t = getDict(locale).nav;
+
   return (
     <footer className="border-t border-white/[0.06] bg-[#090B10] text-slate-400 mt-auto">
       <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-9 space-y-6">
@@ -18,10 +23,10 @@ export default function Footer() {
 
           <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium">
             <Link href="/" className="hover:text-white transition-colors">
-              Explorar
+              {t.explore}
             </Link>
             <Link href="/lobbies/new" className="hover:text-white transition-colors">
-              Crear sala
+              {t.create}
             </Link>
             <Link href="/terms" className="hover:text-[#D4AF5A] transition-colors">
               Terms of Service
