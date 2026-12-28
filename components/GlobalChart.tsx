@@ -491,16 +491,16 @@ const GlobalChart = React.memo(function GlobalChart({
   if (!players || players.length === 0) return null;
 
   return (
-    <section className="w-full bg-[#10141D] border border-white/[0.08] rounded-2xl p-4 sm:p-6 shadow-[0_24px_64px_-28px_rgba(0,0,0,0.85)] mb-8 space-y-4">
+    <section className="w-full bg-[#10141D] border border-white/[0.08] rounded-sm p-4 sm:p-5 mb-6 space-y-4">
       {/* Header: Mode Segmented Control + Compact Time Range Pills */}
-      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-4 border-b border-white/[0.06]">
+      <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-white/[0.06]">
         <div className="flex items-center gap-3 flex-wrap">
-          <h3 className="text-base sm:text-lg font-semibold text-white tracking-tight">
+          <h3 className="font-display font-bold uppercase tracking-[0.06em] text-lg sm:text-xl leading-none text-white">
             Progreso
           </h3>
           {mode === 'elo' && eloScale?.isCompressed && (
-            <span className="text-[11px] text-slate-400 bg-white/[0.04] border border-white/[0.07] px-2 py-0.5 rounded-md">
-              Tramos vacíos comprimidos
+            <span className="text-[11px] text-slate-400">
+              · Tramos vacíos comprimidos
             </span>
           )}
         </div>
@@ -510,7 +510,7 @@ const GlobalChart = React.memo(function GlobalChart({
           <div
             role="group"
             aria-label="Modo de visualización del gráfico"
-            className="inline-flex items-center p-1 rounded-xl bg-[#0A0D13] border border-white/[0.08] gap-0.5"
+            className="inline-flex items-center p-0.5 rounded-sm bg-[#0A0D13] border border-white/[0.08] gap-0.5"
           >
             <button
               type="button"
@@ -518,7 +518,7 @@ const GlobalChart = React.memo(function GlobalChart({
                 setMode('delta');
                 setActiveIndex(null);
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-sm text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'delta'
                   ? 'bg-[#C89B3C] text-[#090B10]'
                   : 'text-slate-400 hover:text-slate-200'
@@ -533,7 +533,7 @@ const GlobalChart = React.memo(function GlobalChart({
                 setMode('wl');
                 setActiveIndex(null);
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-sm text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'wl'
                   ? 'bg-[#C89B3C] text-[#090B10]'
                   : 'text-slate-400 hover:text-slate-200'
@@ -548,7 +548,7 @@ const GlobalChart = React.memo(function GlobalChart({
                 setMode('elo');
                 setActiveIndex(null);
               }}
-              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-lg text-xs font-semibold transition-colors cursor-pointer ${
+              className={`inline-flex items-center gap-1.5 px-2.5 sm:px-3 py-1.5 rounded-sm text-xs font-semibold transition-colors cursor-pointer ${
                 mode === 'elo'
                   ? 'bg-[#C89B3C] text-[#090B10]'
                   : 'text-slate-400 hover:text-slate-200'
@@ -563,7 +563,7 @@ const GlobalChart = React.memo(function GlobalChart({
           <div
             role="group"
             aria-label="Rango temporal"
-            className="inline-flex items-center p-1 rounded-xl bg-[#0A0D13] border border-white/[0.08] gap-0.5"
+            className="inline-flex items-center p-0.5 rounded-sm bg-[#0A0D13] border border-white/[0.08] gap-0.5"
           >
             {TIME_RANGE_OPTIONS.map((opt) => (
               <button
@@ -573,7 +573,7 @@ const GlobalChart = React.memo(function GlobalChart({
                   setSelectedDays(opt.value);
                   setActiveIndex(null);
                 }}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-medium transition-colors cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-sm text-xs font-medium transition-colors cursor-pointer ${
                   selectedDays === opt.value
                     ? 'bg-white/[0.09] text-white'
                     : 'text-slate-400 hover:text-slate-200'
@@ -588,7 +588,7 @@ const GlobalChart = React.memo(function GlobalChart({
 
       {/* Pinned Readout Bar (fixed top bar synced with vertical crosshair — never blocks lines) */}
       {readout && (
-        <div className="min-h-[68px] rounded-xl bg-[#0A0D13] border border-white/[0.06] px-3.5 py-2.5 flex flex-col justify-center gap-2">
+        <div className="min-h-[68px] rounded-sm bg-[#0A0D13] border border-white/[0.06] px-3.5 py-2.5 flex flex-col justify-center gap-2">
           <div className="flex items-center justify-between gap-2 text-[11px]">
             <div className="flex items-center gap-2 text-slate-400 tabular-nums">
               <span

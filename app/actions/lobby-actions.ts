@@ -10,7 +10,14 @@ import {
   getDemoLobbyPlayers,
   isDemoLobbyId,
 } from '@/lib/demo-data';
-import type { LobbyDirectoryItem } from '@/lib/lobby-directory';
+import {
+  DEFAULT_SCORING_MODE,
+  DEFAULT_VISIBILITY,
+  normalizeScoringMode,
+  normalizeVisibility,
+  sortPlayersByScoringMode,
+  type LobbyDirectoryItem,
+} from '@/lib/lobby-directory';
 import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
 import {
   clampMaxPlayers,
@@ -521,6 +528,8 @@ interface RawDirectoryLobby {
   end_date: string;
   active: boolean;
   views_count?: number | null;
+  visibility?: string | null;
+  settings?: LobbySettings | null;
 }
 
 interface RawDirectoryLobbyPlayer {
@@ -568,7 +577,7 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
 
   const { data: withViews, error: viewsError } = await supabaseAdmin
     .from('lobbies')
-    .select('id, name, start_date, end_date, active, views_count')
+    .select('id, name, start_date, end_date, active, views_count, settings')
     .order('views_count', { ascending: false })
     .order('start_date', { ascending: false })
     .limit(limit);
@@ -576,7 +585,7 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
   if (viewsError && viewsError.code === '42703') {
     const { data: legacyLobbies, error: legacyError } = await supabaseAdmin
       .from('lobbies')
-      .select('id, name, start_date, end_date, active')
+      .select('id, name, start_date, end_date, active, settings')
       .order('start_date', { ascending: false })
       .limit(limit);
 
@@ -699,8 +708,16 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
       });
     }
 
-    rankedCandidates.sort((a, b) => b.absLp - a.absLp);
-    const bestLeader = rankedCandidates[0] ?? null;
+    const lobbySettings = (lobby.settings || {}) as LobbySettings;
+    const scoringMode = normalizeScoringMode(lobbySettings.scoringMode);
+    const maxPlayers = clampMaxPlayers(Number(lobbySettings.maxPlayers) || 10);
+    const visibility = normalizeVisibility(lobby.visibility ?? DEFAULT_VISIBILITY);
+
+    const sortedCandidates = sortPlayersByScoringMode(
+      rankedCandidates.map((c) => ({ ...c, current_absolute_lp: c.absLp })),
+      scoringMode,
+    );
+    const bestLeader = sortedCandidates[0] ?? null;
 
     return {
       id: lobby.id,
@@ -710,6 +727,9 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
       active: lobby.active,
       views_count: typeof lobby.views_count === 'number' ? lobby.views_count : 0,
       player_count: rows.length,
+      max_players: maxPlayers,
+      scoring_mode: scoringMode ?? DEFAULT_SCORING_MODE,
+      visibility,
       leader: bestLeader
         ? {
             game_name: bestLeader.game_name,
@@ -721,11 +741,15 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
             delta: bestLeader.delta,
           }
         : null,
-      top_players: rankedCandidates.slice(0, 3).map((p) => ({
+      top_players: sortedCandidates.slice(0, 3).map((p) => ({
         game_name: p.game_name,
+        tag_line: p.tag_line,
         profile_icon_id: p.profile_icon_id,
         tier: p.tier,
+        division: p.division,
+        lp: p.lp,
         delta: p.delta,
+        current_absolute_lp: p.current_absolute_lp,
       })),
       platforms: Array.from(platformSet),
       participant_names: participantNames,

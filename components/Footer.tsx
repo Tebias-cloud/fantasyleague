@@ -4,24 +4,24 @@ import { Trophy } from 'lucide-react';
 export default function Footer() {
   return (
     <footer className="border-t border-white/[0.06] bg-[#090B10] text-slate-400 mt-auto">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-10 space-y-6">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 py-9 space-y-6">
         <div className="flex flex-col sm:flex-row items-center justify-between gap-4">
           <Link
             href="/"
-            className="inline-flex items-center gap-2 text-slate-100 font-semibold tracking-tight hover:text-white transition-colors"
+            className="inline-flex items-center gap-2 text-slate-100 hover:text-white transition-colors"
           >
-            <span className="w-8 h-8 rounded-lg bg-[#141923] border border-[#C89B3C]/30 flex items-center justify-center">
-              <Trophy className="w-4 h-4 text-[#D4AF5A]" />
+            <Trophy className="w-4 h-4 text-[#D4AF5A]" />
+            <span className="font-display font-bold uppercase tracking-[0.07em] text-lg leading-none">
+              SoloQ <span className="text-[#D4AF5A]">Race</span>
             </span>
-            <span>SoloQ Race</span>
           </Link>
 
           <nav aria-label="Footer navigation" className="flex flex-wrap items-center justify-center gap-x-6 gap-y-2 text-xs font-medium">
             <Link href="/" className="hover:text-white transition-colors">
-              Inicio
+              Explorar
             </Link>
-            <Link href="/lobbies" className="hover:text-white transition-colors">
-              Salas
+            <Link href="/lobbies/new" className="hover:text-white transition-colors">
+              Crear sala
             </Link>
             <Link href="/terms" className="hover:text-[#D4AF5A] transition-colors">
               Terms of Service

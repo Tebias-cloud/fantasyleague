@@ -1,6 +1,53 @@
 import type { RiotPlatform } from '@/lib/riot-regions';
 
 export type LobbySortOrder = 'views' | 'recent' | 'players';
+export type LobbyScoringMode = 'lp_delta' | 'absolute_elo';
+export type LobbyVisibility = 'public' | 'unlisted' | 'private';
+
+export const DEFAULT_SCORING_MODE: LobbyScoringMode = 'lp_delta';
+export const DEFAULT_VISIBILITY: LobbyVisibility = 'public';
+
+export function normalizeScoringMode(input: unknown): LobbyScoringMode {
+  return input === 'absolute_elo' ? 'absolute_elo' : 'lp_delta';
+}
+
+export function normalizeVisibility(input: unknown): LobbyVisibility {
+  if (input === 'unlisted' || input === 'private') return input;
+  return 'public';
+}
+
+export interface RankablePlayer {
+  current_absolute_lp: number;
+  delta: number;
+  winrate?: number;
+}
+
+/**
+ * Single source of truth for leaderboard & lobby card ranking order.
+ * - `lp_delta`: highest LP gained since joining (tie-break: absolute LP, winrate).
+ * - `absolute_elo`: highest current SoloQ tier/LP (tie-break: LP delta, winrate).
+ */
+export function sortPlayersByScoringMode<T extends RankablePlayer>(
+  players: readonly T[],
+  scoringMode: LobbyScoringMode = DEFAULT_SCORING_MODE,
+): T[] {
+  return [...players].sort((a, b) => {
+    if (scoringMode === 'absolute_elo') {
+      if (b.current_absolute_lp !== a.current_absolute_lp) {
+        return b.current_absolute_lp - a.current_absolute_lp;
+      }
+      if (b.delta !== a.delta) return b.delta - a.delta;
+      return (b.winrate ?? 0) - (a.winrate ?? 0);
+    }
+
+    // Default: 'lp_delta'
+    if (b.delta !== a.delta) return b.delta - a.delta;
+    if (b.current_absolute_lp !== a.current_absolute_lp) {
+      return b.current_absolute_lp - a.current_absolute_lp;
+    }
+    return (b.winrate ?? 0) - (a.winrate ?? 0);
+  });
+}
 
 export interface LobbyLeaderPreview {
   game_name: string;
@@ -14,9 +61,13 @@ export interface LobbyLeaderPreview {
 
 export interface LobbyTopPlayerPreview {
   game_name: string;
+  tag_line?: string;
   profile_icon_id: number;
   tier: string;
+  division?: string;
+  lp?: number;
   delta: number;
+  current_absolute_lp?: number;
 }
 
 export interface LobbyDirectoryItem {
@@ -27,10 +78,59 @@ export interface LobbyDirectoryItem {
   active: boolean;
   views_count: number;
   player_count: number;
+  max_players: number;
+  scoring_mode: LobbyScoringMode;
+  visibility: LobbyVisibility;
   leader: LobbyLeaderPreview | null;
   top_players: LobbyTopPlayerPreview[];
   platforms: RiotPlatform[];
   participant_names: string[];
+}
+
+export interface GlobalClimberItem {
+  game_name: string;
+  tag_line: string;
+  profile_icon_id: number;
+  tier: string;
+  division: string;
+  lp: number;
+  delta: number;
+  lobby_id: string;
+  lobby_name: string;
+}
+
+/**
+ * Extracts the top LP climbers across active public lobbies for the Home Spotlight widget.
+ */
+export function getGlobalTopClimbers(
+  lobbies: readonly LobbyDirectoryItem[],
+  limit: number = 3,
+): GlobalClimberItem[] {
+  const candidates: GlobalClimberItem[] = [];
+  const seenPlayers = new Set<string>();
+
+  for (const lobby of lobbies) {
+    for (const p of lobby.top_players) {
+      const key = `${p.game_name.toLowerCase()}#${(p.tag_line || '').toLowerCase()}`;
+      if (seenPlayers.has(key)) continue;
+      seenPlayers.add(key);
+      candidates.push({
+        game_name: p.game_name,
+        tag_line: p.tag_line || '',
+        profile_icon_id: p.profile_icon_id,
+        tier: p.tier,
+        division: p.division || '',
+        lp: p.lp ?? 0,
+        delta: p.delta,
+        lobby_id: lobby.id,
+        lobby_name: lobby.name,
+      });
+    }
+  }
+
+  return candidates
+    .sort((a, b) => b.delta - a.delta)
+    .slice(0, limit);
 }
 
 export function filterAndSortLobbies(
@@ -78,14 +178,20 @@ export function formatCompactViews(count: number): string {
   return String(safe);
 }
 
-export function formatCompactLeaderRank(leader: LobbyLeaderPreview): string {
-  const tier = (leader.tier || 'UNRANKED').toUpperCase();
+export function formatCompactRank(
+  tierInput: string | undefined,
+  division: string | undefined,
+  lp: number | undefined,
+  lang: 'es' | 'en' = 'es',
+): string {
+  const tier = (tierInput || 'UNRANKED').toUpperCase();
+  const safeLp = Math.round(lp ?? 0);
   if (tier === 'UNRANKED') return 'Unranked';
-  if (tier === 'CHALLENGER') return `Challenger · ${leader.lp} LP`;
-  if (tier === 'GRANDMASTER') return `Grandmaster · ${leader.lp} LP`;
-  if (tier === 'MASTER') return `Master · ${leader.lp} LP`;
+  if (tier === 'CHALLENGER') return `Challenger · ${safeLp} LP`;
+  if (tier === 'GRANDMASTER') return `Grandmaster · ${safeLp} LP`;
+  if (tier === 'MASTER') return `Master · ${safeLp} LP`;
 
-  const labels: Record<string, string> = {
+  const labelsEs: Record<string, string> = {
     DIAMOND: 'Diamante',
     EMERALD: 'Esmeralda',
     PLATINUM: 'Platino',
@@ -95,8 +201,26 @@ export function formatCompactLeaderRank(leader: LobbyLeaderPreview): string {
     IRON: 'Hierro',
   };
 
+  const labelsEn: Record<string, string> = {
+    DIAMOND: 'Diamond',
+    EMERALD: 'Emerald',
+    PLATINUM: 'Platinum',
+    GOLD: 'Gold',
+    SILVER: 'Silver',
+    BRONZE: 'Bronze',
+    IRON: 'Iron',
+  };
+
+  const labels = lang === 'en' ? labelsEn : labelsEs;
   const name = labels[tier] ?? tier;
-  return `${name} ${leader.division}`.trim();
+  return `${name} ${division || ''}`.trim();
+}
+
+export function formatCompactLeaderRank(
+  leader: Pick<LobbyLeaderPreview, 'tier' | 'division' | 'lp'>,
+  lang: 'es' | 'en' = 'es',
+): string {
+  return formatCompactRank(leader.tier, leader.division, leader.lp, lang);
 }
 
 export function getTierDotColor(tierInput: string | undefined): string {
@@ -124,4 +248,63 @@ export function getTierDotColor(tierInput: string | undefined): string {
     default:
       return '#64748B';
   }
+}
+
+export interface DiscordSummaryInput {
+  lobbyName: string;
+  scoringMode: LobbyScoringMode;
+  remainingDays: number;
+  players: Array<{
+    game_name: string;
+    tier: string;
+    division: string;
+    lp: number;
+    delta: number;
+    current_absolute_lp: number;
+    winrate?: number;
+  }>;
+  lobbyUrl: string;
+  lang?: 'es' | 'en';
+}
+
+export function buildDiscordSummaryText({
+  lobbyName,
+  scoringMode,
+  remainingDays,
+  players,
+  lobbyUrl,
+  lang = 'es',
+}: DiscordSummaryInput): string {
+  const ordered = sortPlayersByScoringMode(players, scoringMode).slice(0, 5);
+  const medals = ['1.', '2.', '3.', '4.', '5.'];
+
+  const statusText =
+    remainingDays > 0
+      ? lang === 'en'
+        ? `${remainingDays}d left`
+        : `${remainingDays}d restantes`
+      : lang === 'en'
+        ? 'Finished'
+        : 'Finalizada';
+
+  const modeLabel =
+    scoringMode === 'absolute_elo'
+      ? lang === 'en'
+        ? 'Highest ELO'
+        : 'Mayor ELO'
+      : lang === 'en'
+        ? 'LP Gained'
+        : 'Subida de LP';
+
+  const lines = [
+    `**${lobbyName}** (${statusText} · ${modeLabel})`,
+    ...ordered.map((p, idx) => {
+      const signed = p.delta > 0 ? `+${p.delta} LP` : `${p.delta} LP`;
+      const rank = formatCompactRank(p.tier, p.division, p.lp, lang);
+      return `${medals[idx]} **${p.game_name}** — ${signed} (${rank})`;
+    }),
+    lobbyUrl,
+  ];
+
+  return lines.join('\n');
 }

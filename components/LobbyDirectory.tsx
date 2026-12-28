@@ -19,13 +19,8 @@ interface LobbyDirectoryProps {
   lobbies: LobbyDirectoryItem[];
   ddragonVersion?: string;
   defaultSort?: LobbySortOrder;
+  lang?: 'es' | 'en';
 }
-
-const SORT_OPTIONS: Array<{ value: LobbySortOrder; label: string }> = [
-  { value: 'views', label: 'Más visitadas' },
-  { value: 'recent', label: 'Más recientes' },
-  { value: 'players', label: 'Más jugadores' },
-];
 
 function getRemainingDays(endDateIso: string): number {
   const endMs = new Date(endDateIso).getTime();
@@ -37,9 +32,17 @@ export default function LobbyDirectory({
   lobbies,
   ddragonVersion = FALLBACK_DDRAGON_VERSION,
   defaultSort = 'views',
+  lang = 'es',
 }: LobbyDirectoryProps) {
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<LobbySortOrder>(defaultSort);
+  const isEn = lang === 'en';
+
+  const sortOptions: Array<{ value: LobbySortOrder; label: string }> = [
+    { value: 'views', label: isEn ? 'Most visited' : 'Más visitadas' },
+    { value: 'recent', label: isEn ? 'Newest' : 'Más recientes' },
+    { value: 'players', label: isEn ? 'Most players' : 'Más jugadores' },
+  ];
 
   const visibleLobbies = useMemo(
     () => filterAndSortLobbies(lobbies, query, sortBy),
@@ -50,22 +53,21 @@ export default function LobbyDirectory({
     <div className="space-y-5">
       {/* Toolbar: Sharp Search + Flat Broadcast Underline Tabs */}
       <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.08]">
-        {/* Search Input */}
         <div className="relative w-full md:max-w-xs pb-3 md:pb-2.5">
           <Search className="pointer-events-none absolute left-3 top-[11px] w-4 h-4 text-slate-500" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Buscar sala o Riot ID..."
-            aria-label="Buscar sala o Riot ID"
+            placeholder={isEn ? 'Search room or Riot ID...' : 'Buscar sala o Riot ID...'}
+            aria-label={isEn ? 'Search room or Riot ID' : 'Buscar sala o Riot ID'}
             className="w-full bg-[#0D1018] border border-white/[0.09] hover:border-white/[0.16] focus:border-[#C89B3C]/60 rounded-sm pl-9 pr-8 py-2 text-sm text-white placeholder-slate-500 outline-none transition-colors"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
-              aria-label="Limpiar búsqueda"
+              aria-label={isEn ? 'Clear search' : 'Limpiar búsqueda'}
               className="absolute right-2 top-[7px] p-1 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
@@ -73,13 +75,12 @@ export default function LobbyDirectory({
           )}
         </div>
 
-        {/* Flat Underline Tabs (responsive without crowding on 360-390px) */}
         <div
           role="tablist"
-          aria-label="Ordenar salas"
+          aria-label={isEn ? 'Sort rooms' : 'Ordenar salas'}
           className="flex items-center justify-between sm:justify-start gap-4 sm:gap-6 overflow-x-auto -mb-px"
         >
-          {SORT_OPTIONS.map((option) => {
+          {sortOptions.map((option) => {
             const active = sortBy === option.value;
             return (
               <button
@@ -107,8 +108,12 @@ export default function LobbyDirectory({
           <Swords className="w-5 h-5 text-slate-500 mx-auto" />
           <p className="text-sm font-medium text-slate-200">
             {query.trim()
-              ? `Sin resultados para "${query.trim()}"`
-              : 'Todavía no hay salas disponibles'}
+              ? isEn
+                ? `No results for "${query.trim()}"`
+                : `Sin resultados para "${query.trim()}"`
+              : isEn
+                ? 'No public rooms yet'
+                : 'Todavía no hay salas disponibles'}
           </p>
           {query.trim() && (
             <button
@@ -116,13 +121,13 @@ export default function LobbyDirectory({
               onClick={() => setQuery('')}
               className="text-xs font-medium text-[#D4AF5A] hover:text-[#E5C67A] cursor-pointer"
             >
-              Limpiar búsqueda
+              {isEn ? 'Clear search' : 'Limpiar búsqueda'}
             </button>
           )}
         </div>
       ) : (
-        /* Flat Sharp Esports Lobby Grid */
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+        /* Flat Sharp Esports Lobby Grid (3 cols on xl desktop) */
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
           {visibleLobbies.map((lobby) => {
             const diffDays = getRemainingDays(lobby.end_date);
             const isActive = diffDays > 0;
@@ -132,6 +137,14 @@ export default function LobbyDirectory({
               .slice(0, 3)
               .map((p) => RIOT_PLATFORM_MAP[p].code);
             const extraRegions = Math.max(0, lobby.platforms.length - regionCodes.length);
+            const modeTag =
+              lobby.scoring_mode === 'absolute_elo'
+                ? isEn
+                  ? 'By ELO'
+                  : 'Por ELO'
+                : isEn
+                  ? 'By +LP'
+                  : 'Por +LP';
 
             return (
               <Link
@@ -140,28 +153,38 @@ export default function LobbyDirectory({
                 className="group bg-[#10141D] border border-white/[0.08] border-l-2 border-l-white/[0.14] hover:border-white/[0.16] hover:border-l-[#C89B3C] rounded-sm p-4 sm:p-5 transition-colors flex flex-col justify-between gap-4"
               >
                 {/* Top Row: Status + Display Room Title + Plain Views */}
-                <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2 min-w-0">
+                <div className="space-y-1">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span
+                        className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                          isActive ? 'bg-emerald-400' : 'bg-slate-600'
+                        }`}
+                      />
+                      <h2 className="font-display font-bold uppercase tracking-[0.03em] text-xl leading-tight text-slate-100 group-hover:text-white transition-colors truncate">
+                        {lobby.name}
+                      </h2>
+                    </div>
+
                     <span
-                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-                        isActive ? 'bg-emerald-400' : 'bg-slate-600'
-                      }`}
-                    />
-                    <h2 className="font-display font-bold uppercase tracking-[0.03em] text-xl leading-tight text-slate-100 group-hover:text-white transition-colors truncate">
-                      {lobby.name}
-                    </h2>
+                      title={`${lobby.views_count} ${isEn ? 'views' : 'visitas'}`}
+                      className="inline-flex items-center gap-1 text-xs text-slate-400 tabular-nums shrink-0 pt-0.5"
+                    >
+                      <Eye className="w-3.5 h-3.5 text-slate-500" />
+                      {formatCompactViews(lobby.views_count)}
+                    </span>
                   </div>
 
-                  <span
-                    title={`${lobby.views_count} visitas`}
-                    className="inline-flex items-center gap-1.5 text-xs text-slate-400 tabular-nums shrink-0 pt-0.5"
-                  >
-                    <Eye className="w-3.5 h-3.5 text-slate-500" />
-                    {formatCompactViews(lobby.views_count)}
-                  </span>
+                  <div className="flex items-center gap-2 text-[11px] uppercase tracking-[0.08em] text-slate-500 pl-3.5">
+                    <span className="text-[#D4AF5A]/90 font-semibold">{modeTag}</span>
+                    <span>·</span>
+                    <span className="tabular-nums">
+                      {lobby.player_count} / {lobby.max_players} {isEn ? 'slots' : 'cupos'}
+                    </span>
+                  </div>
                 </div>
 
-                {/* Middle Row: #1 Leader with official Riot Data Dragon Avatar + Bold Display LP (no nested box/pill) */}
+                {/* Middle Row: #1 Leader with Official Riot Data Dragon Avatar + Display LP */}
                 {leader ? (
                   <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/[0.06]">
                     <div className="flex items-center gap-3 min-w-0">
@@ -186,7 +209,7 @@ export default function LobbyDirectory({
                             className="w-1.5 h-1.5 rounded-full shrink-0"
                             style={{ backgroundColor: getTierDotColor(leader.tier) }}
                           />
-                          <span className="truncate">{formatCompactLeaderRank(leader)}</span>
+                          <span className="truncate">{formatCompactLeaderRank(leader, lang)}</span>
                         </div>
                       </div>
                     </div>
@@ -204,11 +227,11 @@ export default function LobbyDirectory({
                   </div>
                 ) : (
                   <div className="pt-3 border-t border-white/[0.06] text-xs text-slate-500">
-                    Sin participantes aún
+                    {isEn ? 'No players yet' : 'Sin participantes aún'}
                   </div>
                 )}
 
-                {/* Bottom Row: Top-3 Data Dragon Mini-Avatars + Plain Metadata + Arrow */}
+                {/* Bottom Row: Top-3 Mini-Avatars + Plain Metadata + Arrow */}
                 <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/[0.06] text-xs text-slate-400 tabular-nums">
                   <div className="flex items-center gap-2.5 min-w-0">
                     {lobby.top_players.length > 0 && (
@@ -227,12 +250,12 @@ export default function LobbyDirectory({
                     )}
 
                     <div className="flex items-center gap-1.5 truncate">
-                      <span className="text-slate-200 font-medium">{lobby.player_count} jug.</span>
-                      <span className="text-slate-600">·</span>
                       {isActive ? (
-                        <span>{diffDays}d</span>
+                        <span>
+                          {diffDays}d {isEn ? 'left' : 'rest.'}
+                        </span>
                       ) : (
-                        <span className="text-rose-300">Finalizada</span>
+                        <span className="text-rose-300">{isEn ? 'Ended' : 'Finalizada'}</span>
                       )}
                       {regionCodes.length > 0 && (
                         <>

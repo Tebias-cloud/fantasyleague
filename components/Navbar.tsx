@@ -6,14 +6,14 @@ import MobileNavMenu from '@/components/MobileNavMenu';
 
 /**
  * Shared global Navbar rendered in app/layout.tsx.
- * Clean non-redundant navigation: SoloQ Race (/), Explorar (/), + Crear sala (/lobbies/new), Auth, and Mobile menu.
+ * Single primary "+ Crear sala" CTA (desktop + compact mobile), zero duplicates on page headers.
  */
 export default async function Navbar() {
   const user = await getAuthUser();
 
   return (
     <header className="sticky top-0 z-40 w-full border-b border-white/[0.07] bg-[#090B10]/92 backdrop-blur-md">
-      <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-3">
         {/* Clean Brand Wordmark */}
         <Link href="/" className="inline-flex items-center gap-2 group shrink-0">
           <Trophy className="w-[18px] h-[18px] text-[#D4AF5A] transition-colors group-hover:text-[#E6C56E]" />
@@ -23,7 +23,7 @@ export default async function Navbar() {
         </Link>
 
         {/* Desktop Nav + Actions */}
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2.5 sm:gap-3">
           <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-4">
             <Link
               href="/"
@@ -39,6 +39,15 @@ export default async function Navbar() {
               Crear sala
             </Link>
           </nav>
+
+          {/* Compact mobile CTA (single CTA on mobile, no duplicate in page header) */}
+          <Link
+            href="/lobbies/new"
+            className="md:hidden inline-flex items-center gap-1 bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-display font-bold uppercase tracking-[0.06em] text-xs px-2.5 py-1.5 rounded-sm transition-colors"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[2.5]" />
+            Crear
+          </Link>
 
           <div className="hidden md:flex">
             <AuthHeader user={user} />

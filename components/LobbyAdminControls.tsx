@@ -92,7 +92,7 @@ export default function LobbyAdminControls({
         <button
           type="button"
           onClick={openEditModal}
-          className="inline-flex items-center gap-2 px-3.5 py-2 bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 hover:text-white text-xs font-medium rounded-xl transition-colors border border-white/[0.08] hover:border-white/[0.16] cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-2 bg-white/[0.04] hover:bg-white/[0.08] text-slate-200 hover:text-white text-xs font-medium rounded-sm transition-colors border border-white/[0.09] hover:border-white/[0.18] cursor-pointer"
         >
           <Edit2 className="w-3.5 h-3.5 text-[#D4AF5A]" />
           Editar
@@ -100,7 +100,7 @@ export default function LobbyAdminControls({
         <button
           type="button"
           onClick={openDeleteModal}
-          className="inline-flex items-center gap-2 px-3.5 py-2 bg-rose-500/[0.08] hover:bg-rose-500/15 text-rose-300 text-xs font-medium rounded-xl transition-colors border border-rose-500/20 hover:border-rose-500/35 cursor-pointer"
+          className="inline-flex items-center gap-1.5 px-3 py-2 bg-rose-500/[0.08] hover:bg-rose-500/15 text-rose-300 text-xs font-medium rounded-sm transition-colors border border-rose-500/20 hover:border-rose-500/35 cursor-pointer"
         >
           <Trash2 className="w-3.5 h-3.5" />
           Borrar
@@ -110,9 +110,9 @@ export default function LobbyAdminControls({
       {/* Edit Modal */}
       {isEditModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/70 backdrop-blur-sm">
-          <div className="bg-[#10141D] border border-white/[0.10] rounded-2xl w-full max-w-md shadow-[0_24px_64px_-24px_rgba(0,0,0,0.9)] overflow-hidden">
+          <div className="bg-[#10141D] border border-white/[0.10] rounded-sm w-full max-w-md shadow-[0_24px_64px_-24px_rgba(0,0,0,0.9)] overflow-hidden">
             <div className="flex justify-between items-center p-5 border-b border-white/[0.06]">
-              <h3 className="text-lg font-semibold text-white flex items-center gap-2">
+              <h3 className="font-display font-bold uppercase tracking-[0.06em] text-lg text-white flex items-center gap-2">
                 <Settings className="w-4 h-4 text-[#D4AF5A]" />
                 Editar sala
               </h3>

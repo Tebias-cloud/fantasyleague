@@ -39,6 +39,11 @@ import {
   getProfileIconUrl,
 } from '@/lib/ddragon';
 import {
+  DEFAULT_SCORING_MODE,
+  sortPlayersByScoringMode,
+  type LobbyScoringMode,
+} from '@/lib/lobby-directory';
+import {
   DEFAULT_RIOT_PLATFORM,
   RIOT_PLATFORMS,
   getOpGgProfileUrl,
@@ -110,6 +115,7 @@ export interface LeaderboardPlayer {
 interface LeaderboardTableProps {
   lobbyId: string;
   isOwner?: boolean;
+  scoringMode?: LobbyScoringMode;
   initialPlayers?: LeaderboardPlayer[];
   initialRefreshStatus?: RefreshCooldownStatus;
   ddragonVersion?: string;
@@ -141,6 +147,7 @@ function StatusBadgeIcon({ type }: { type: StatusBadgeType }) {
 export default function LeaderboardTable({
   lobbyId,
   isOwner = false,
+  scoringMode = DEFAULT_SCORING_MODE,
   initialPlayers,
   initialRefreshStatus,
   ddragonVersion = FALLBACK_DDRAGON_VERSION,
@@ -303,8 +310,8 @@ export default function LeaderboardTable({
   };
 
   const sortedPlayers = useMemo(() => {
-    return [...players].sort((a, b) => b.current_absolute_lp - a.current_absolute_lp);
-  }, [players]);
+    return sortPlayersByScoringMode(players, scoringMode);
+  }, [players, scoringMode]);
 
   const getElapsedTime = (timestamp: number) => {
     const diff = currentTimeMs - timestamp;
@@ -371,13 +378,11 @@ export default function LeaderboardTable({
     <div className="w-full space-y-8">
       {/* Owner Add Summoner Card */}
       {isOwner && (
-        <div className="bg-[#10141D] border border-white/[0.08] rounded-2xl p-5 shadow-[0_20px_50px_-28px_rgba(0,0,0,0.85)]">
+        <div className="bg-[#10141D] border border-white/[0.08] rounded-sm p-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 mb-4 pb-3 border-b border-white/[0.06]">
-            <div className="flex items-center gap-2.5">
-              <div className="w-8 h-8 rounded-lg bg-[#141923] border border-[#C89B3C]/30 flex items-center justify-center">
-                <UserPlus className="w-4 h-4 text-[#D4AF5A]" />
-              </div>
-              <h3 className="text-sm font-semibold text-white">Añadir invocador</h3>
+            <div className="flex items-center gap-2">
+              <UserPlus className="w-4 h-4 text-[#D4AF5A]" />
+              <h3 className="font-display font-bold uppercase tracking-[0.06em] text-base text-white">Añadir invocador</h3>
             </div>
 
             <div className="flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
@@ -425,18 +430,18 @@ export default function LeaderboardTable({
               aria-label="Servidor del invocador"
               value={selectedPlatform}
               onChange={(e) => setSelectedPlatform(e.target.value as RiotPlatform)}
-              className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 px-3 text-xs font-medium text-slate-200 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/40 transition-colors cursor-pointer"
+              className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-sm py-2.5 px-3 text-xs font-semibold text-slate-200 focus:outline-none focus:border-[#C89B3C]/60 transition-colors cursor-pointer"
             >
               {RIOT_PLATFORMS.map((region) => (
                 <option key={region.platform} value={region.platform} className="bg-[#10141D]">
-                  {region.shortLabel}
+                  {region.code}
                 </option>
               ))}
             </select>
             <button
               type="submit"
               disabled={isLoading}
-              className="bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] text-xs font-semibold py-2.5 px-5 rounded-xl transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
+              className="bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-display font-bold uppercase tracking-[0.06em] text-sm py-2.5 px-5 rounded-sm transition-colors disabled:opacity-50 flex items-center justify-center gap-1.5 cursor-pointer"
             >
               {isLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : 'Añadir'}
             </button>
@@ -461,25 +466,28 @@ export default function LeaderboardTable({
         )}
 
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
-          <div className="space-y-2">
-            <h2 className="text-2xl sm:text-3xl font-bold text-white tracking-tight">
+          <div className="space-y-1.5">
+            <h2 className="font-display font-bold uppercase tracking-[0.04em] text-2xl sm:text-3xl leading-none text-white">
               Ranking General
             </h2>
             <p className="text-xs sm:text-sm text-slate-400">
               Clasificación en caché · Haz clic en cualquier invocador para ver historial y gráfico individual de LP.
             </p>
-            <div className="pt-0.5 flex flex-wrap items-center gap-2 text-xs text-slate-400 tabular-nums">
-              <span className="inline-flex items-center gap-1.5 bg-[#10141D] border border-white/[0.08] rounded-lg px-2.5 py-1 text-slate-300">
+            <div className="pt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
+              <span className="inline-flex items-center gap-1.5 text-slate-300">
                 <Clock className="w-3.5 h-3.5 text-[#D4AF5A]" />
                 {formatLastUpdatedEs(refreshStatus?.lastRefreshedAt ?? null, currentTimeMs)}
               </span>
               {refreshStatus && (
-                <span className="inline-flex items-center gap-1 bg-[#10141D]/70 border border-white/[0.07] rounded-lg px-2.5 py-1 text-slate-400">
-                  Cooldown de sala:{' '}
-                  <strong className="text-slate-200 font-semibold">
-                    {formatCooldownPolicyEs(refreshStatus.cooldownMinutes)}
-                  </strong>
-                </span>
+                <>
+                  <span className="text-slate-700">·</span>
+                  <span className="text-slate-400">
+                    Cooldown:{' '}
+                    <strong className="text-slate-200 font-semibold">
+                      {formatCooldownPolicyEs(refreshStatus.cooldownMinutes)}
+                    </strong>
+                  </span>
+                </>
               )}
             </div>
           </div>
@@ -490,7 +498,7 @@ export default function LeaderboardTable({
                 type="button"
                 onClick={handleRefresh}
                 disabled={isRefreshing || cooldown > 0}
-                className={`inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs font-semibold transition-colors border tabular-nums ${
+                className={`inline-flex items-center gap-2 px-4 py-2 rounded-sm text-xs font-semibold transition-colors border tabular-nums ${
                   cooldown > 0
                     ? 'bg-[#10141D] border-white/[0.06] text-slate-500 cursor-not-allowed'
                     : 'bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] border-[#C89B3C] cursor-pointer'
@@ -597,10 +605,12 @@ export default function LeaderboardTable({
               return (
                 <div
                   key={player.puuid}
-                  className={`group bg-[#10141D] border rounded-2xl transition-colors overflow-hidden ${
+                  className={`group bg-[#10141D] border border-l-2 rounded-sm transition-colors overflow-hidden ${
                     isExpanded
-                      ? 'border-white/[0.16]'
-                      : 'border-white/[0.07] hover:border-[#C89B3C]/35'
+                      ? 'border-white/[0.16] border-l-[#C89B3C]'
+                      : index === 0
+                        ? 'border-white/[0.08] border-l-[#C89B3C]/75 hover:border-white/[0.16]'
+                        : 'border-white/[0.07] border-l-white/[0.12] hover:border-white/[0.16] hover:border-l-[#C89B3C]/60'
                   }`}
                 >
                   {/* Summary Row */}
@@ -610,7 +620,7 @@ export default function LeaderboardTable({
                   >
                     {/* Position */}
                     <div
-                      className={`text-lg md:text-xl font-bold w-8 md:w-9 text-center tabular-nums shrink-0 ${
+                      className={`font-display text-xl md:text-2xl font-bold w-8 md:w-9 text-center tabular-nums shrink-0 ${
                         index === 0 ? 'text-[#D4AF5A]' : 'text-slate-500'
                       }`}
                     >
@@ -619,7 +629,7 @@ export default function LeaderboardTable({
 
                     {/* Summoner Identity */}
                     <div className="flex items-center gap-3 flex-1 min-w-0">
-                      <div className="relative w-10 h-10 md:w-11 md:h-11 rounded-full overflow-hidden border border-white/[0.10] shrink-0 bg-[#0A0D13] flex items-center justify-center">
+                      <div className="relative w-10 h-10 md:w-11 md:h-11 rounded-sm overflow-hidden border border-white/[0.12] shrink-0 bg-[#0A0D13] flex items-center justify-center">
                         <SafeProfileIcon
                           iconId={player.profile_icon_id || 0}
                           alt={player.game_name}

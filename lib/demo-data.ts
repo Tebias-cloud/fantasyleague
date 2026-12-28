@@ -13,7 +13,12 @@ import {
   type RiotPlatform,
 } from '@/lib/riot-regions';
 import { getDemoLobbyViewIncrement } from '@/lib/lobby-views';
-import type { LobbyDirectoryItem } from '@/lib/lobby-directory';
+import {
+  sortPlayersByScoringMode,
+  type LobbyDirectoryItem,
+  type LobbyScoringMode,
+  type LobbyVisibility,
+} from '@/lib/lobby-directory';
 
 export const DEMO_SHOWCASE_LOBBY_ID = 'demo-soloq-challenge';
 export const DEMO_LAS_LOBBY_ID = 'demo-las-tryhards';
@@ -29,9 +34,13 @@ export interface DemoLobbyRecord {
   created_by: null;
   plan_tier: string;
   views_count: number;
+  visibility: LobbyVisibility;
+  invite_code: string;
+  invites_open: boolean;
   settings: {
     maxPlayers: number;
     defaultPlatform: RiotPlatform;
+    scoringMode: LobbyScoringMode;
     refreshCooldownMinutes: number;
     lastRefreshedAt: string;
   };
@@ -71,13 +80,16 @@ interface DemoPlayerSeed {
   joinDayOffset?: number;
 }
 
+// All profile_icon_id values verified HTTP 200 on Data Dragon 16.24.1 (modern artwork, zero starter helmets)
+const MODERN_FALLBACK_ICONS = [588, 685, 774, 1439, 1594, 2076, 3180, 3550, 4568, 5367, 6500];
+
 const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
   {
     puuid: 'demo-puuid-kestrel-las',
     game_name: 'KestrelMid',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 29,
+    profile_icon_id: 4568,
     start_absolute_lp: 3720,
     trend: 'streak',
     seed: 1011,
@@ -90,7 +102,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'ValkyrieADC',
     tag_line: 'NA1',
     platform: 'na1',
-    profile_icon_id: 23,
+    profile_icon_id: 5367,
     start_absolute_lp: 3310,
     trend: 'climbing',
     seed: 2022,
@@ -103,7 +115,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'ShadowStep',
     tag_line: 'KR1',
     platform: 'kr',
-    profile_icon_id: 19,
+    profile_icon_id: 3180,
     start_absolute_lp: 2960,
     trend: 'streak',
     seed: 3033,
@@ -116,7 +128,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'IronWallTop',
     tag_line: 'EUW',
     platform: 'euw1',
-    profile_icon_id: 11,
+    profile_icon_id: 1439,
     start_absolute_lp: 2610,
     trend: 'steady',
     seed: 4044,
@@ -129,7 +141,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'LuminaSupp',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 10,
+    profile_icon_id: 6500,
     start_absolute_lp: 2210,
     trend: 'climbing',
     seed: 5055,
@@ -142,7 +154,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'Zedology',
     tag_line: 'NA1',
     platform: 'na1',
-    profile_icon_id: 7,
+    profile_icon_id: 4073,
     start_absolute_lp: 2140,
     trend: 'tilted',
     seed: 6066,
@@ -155,7 +167,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'RiftPulse',
     tag_line: 'BR1',
     platform: 'br1',
-    profile_icon_id: 6,
+    profile_icon_id: 4901,
     start_absolute_lp: 1740,
     trend: 'climbing',
     seed: 7077,
@@ -168,7 +180,7 @@ const SHOWCASE_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'FrostbiteJG',
     tag_line: 'EUW',
     platform: 'euw1',
-    profile_icon_id: 28,
+    profile_icon_id: 3587,
     start_absolute_lp: 1320,
     trend: 'tilted',
     seed: 8088,
@@ -184,7 +196,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'PatagoniaCarry',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 29,
+    profile_icon_id: 5820,
     start_absolute_lp: 2080,
     trend: 'streak',
     seed: 9101,
@@ -197,7 +209,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'CordilleraTop',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 11,
+    profile_icon_id: 4656,
     start_absolute_lp: 1840,
     trend: 'climbing',
     seed: 9202,
@@ -210,7 +222,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'MatecitoBot',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 23,
+    profile_icon_id: 5021,
     start_absolute_lp: 1520,
     trend: 'steady',
     seed: 9303,
@@ -223,7 +235,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'SurWindSupp',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 10,
+    profile_icon_id: 3866,
     start_absolute_lp: 1360,
     trend: 'climbing',
     seed: 9404,
@@ -236,7 +248,7 @@ const LAS_TRYHARDS_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'TiltedBaron',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 7,
+    profile_icon_id: 5432,
     start_absolute_lp: 1120,
     trend: 'tilted',
     seed: 9505,
@@ -252,7 +264,7 @@ const STREAMERS_CUP_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'NoctisLive',
     tag_line: 'CL1',
     platform: 'la2',
-    profile_icon_id: 29,
+    profile_icon_id: 6610,
     start_absolute_lp: 2980,
     trend: 'streak',
     seed: 1211,
@@ -265,7 +277,7 @@ const STREAMERS_CUP_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'KuroCarry',
     tag_line: 'BR1',
     platform: 'br1',
-    profile_icon_id: 23,
+    profile_icon_id: 3550,
     start_absolute_lp: 2860,
     trend: 'climbing',
     seed: 1222,
@@ -278,7 +290,7 @@ const STREAMERS_CUP_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'ValenJG',
     tag_line: 'ARG',
     platform: 'la2',
-    profile_icon_id: 19,
+    profile_icon_id: 774,
     start_absolute_lp: 2740,
     trend: 'climbing',
     seed: 1233,
@@ -291,7 +303,7 @@ const STREAMERS_CUP_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'DrakoTop',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 11,
+    profile_icon_id: 4025,
     start_absolute_lp: 2620,
     trend: 'steady',
     seed: 1244,
@@ -304,7 +316,7 @@ const STREAMERS_CUP_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'MilaSupp',
     tag_line: 'BR2',
     platform: 'br1',
-    profile_icon_id: 10,
+    profile_icon_id: 4791,
     start_absolute_lp: 2510,
     trend: 'climbing',
     seed: 1255,
@@ -317,7 +329,7 @@ const STREAMERS_CUP_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'FedeMidGap',
     tag_line: 'LAS',
     platform: 'la2',
-    profile_icon_id: 7,
+    profile_icon_id: 4379,
     start_absolute_lp: 2490,
     trend: 'tilted',
     seed: 1266,
@@ -333,7 +345,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'KaoriMid',
     tag_line: 'EUW',
     platform: 'euw1',
-    profile_icon_id: 29,
+    profile_icon_id: 685,
     start_absolute_lp: 2690,
     trend: 'streak',
     seed: 2301,
@@ -346,7 +358,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'SolsticeADC',
     tag_line: 'NA1',
     platform: 'na1',
-    profile_icon_id: 23,
+    profile_icon_id: 5140,
     start_absolute_lp: 2620,
     trend: 'climbing',
     seed: 2302,
@@ -359,7 +371,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'NordicBlade',
     tag_line: 'EUW',
     platform: 'euw1',
-    profile_icon_id: 11,
+    profile_icon_id: 4490,
     start_absolute_lp: 2580,
     trend: 'climbing',
     seed: 2303,
@@ -372,7 +384,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'KairoJungle',
     tag_line: 'NA1',
     platform: 'na1',
-    profile_icon_id: 19,
+    profile_icon_id: 3799,
     start_absolute_lp: 2540,
     trend: 'steady',
     seed: 2304,
@@ -385,7 +397,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'LyraVision',
     tag_line: 'EUW',
     platform: 'euw1',
-    profile_icon_id: 10,
+    profile_icon_id: 4808,
     start_absolute_lp: 2490,
     trend: 'climbing',
     seed: 2305,
@@ -398,7 +410,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'VexonMid',
     tag_line: 'NA1',
     platform: 'na1',
-    profile_icon_id: 6,
+    profile_icon_id: 5099,
     start_absolute_lp: 2460,
     trend: 'steady',
     seed: 2306,
@@ -411,7 +423,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'HectorTop',
     tag_line: 'EUW',
     platform: 'euw1',
-    profile_icon_id: 28,
+    profile_icon_id: 4211,
     start_absolute_lp: 2420,
     trend: 'climbing',
     seed: 2307,
@@ -424,7 +436,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'BlossomBot',
     tag_line: 'NA1',
     platform: 'na1',
-    profile_icon_id: 23,
+    profile_icon_id: 2076,
     start_absolute_lp: 2380,
     trend: 'steady',
     seed: 2308,
@@ -437,7 +449,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'SorenJG',
     tag_line: 'EUW',
     platform: 'euw1',
-    profile_icon_id: 19,
+    profile_icon_id: 1594,
     start_absolute_lp: 2340,
     trend: 'tilted',
     seed: 2309,
@@ -450,7 +462,7 @@ const ROAD_TO_MASTER_PLAYERS: DemoPlayerSeed[] = [
     game_name: 'NovaWard',
     tag_line: 'NA1',
     platform: 'na1',
-    profile_icon_id: 7,
+    profile_icon_id: 588,
     start_absolute_lp: 2290,
     trend: 'tilted',
     seed: 2310,
@@ -591,9 +603,13 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       created_by: null,
       plan_tier: 'free',
       views_count: 2180 + getDemoLobbyViewIncrement(DEMO_STREAMERS_LOBBY_ID),
+      visibility: 'public',
+      invite_code: 'surcup26',
+      invites_open: true,
       settings: {
         maxPlayers: 10,
         defaultPlatform: 'la2',
+        scoringMode: 'lp_delta',
         refreshCooldownMinutes: 180,
         lastRefreshedAt: new Date(now - 9 * minuteMs).toISOString(),
       },
@@ -607,9 +623,13 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       created_by: null,
       plan_tier: 'free',
       views_count: 1420 + getDemoLobbyViewIncrement(DEMO_SHOWCASE_LOBBY_ID),
+      visibility: 'public',
+      invite_code: 'soloq26x',
+      invites_open: true,
       settings: {
         maxPlayers: 10,
         defaultPlatform: 'la2',
+        scoringMode: 'lp_delta',
         refreshCooldownMinutes: 180,
         lastRefreshedAt: new Date(now - 14 * minuteMs).toISOString(),
       },
@@ -623,9 +643,13 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       created_by: null,
       plan_tier: 'free',
       views_count: 890 + getDemoLobbyViewIncrement(DEMO_LAS_LOBBY_ID),
+      visibility: 'public',
+      invite_code: 'lastry26',
+      invites_open: true,
       settings: {
         maxPlayers: 10,
         defaultPlatform: 'la2',
+        scoringMode: 'lp_delta',
         refreshCooldownMinutes: 180,
         lastRefreshedAt: new Date(now - 22 * minuteMs).toISOString(),
       },
@@ -639,9 +663,13 @@ export function getDemoLobbies(): DemoLobbyRecord[] {
       created_by: null,
       plan_tier: 'free',
       views_count: 640 + getDemoLobbyViewIncrement(DEMO_ROAD_TO_MASTER_ID),
+      visibility: 'public',
+      invite_code: 'rtm26euw',
+      invites_open: true,
       settings: {
-        maxPlayers: 12,
+        maxPlayers: 20,
         defaultPlatform: 'euw1',
+        scoringMode: 'absolute_elo',
         refreshCooldownMinutes: 180,
         lastRefreshedAt: new Date(now - 31 * minuteMs).toISOString(),
       },
@@ -653,6 +681,11 @@ export function getDemoLobbyById(id: string): DemoLobbyRecord | null {
   return getDemoLobbies().find((lobby) => lobby.id === id) ?? null;
 }
 
+export function getDemoLobbyByInviteCode(code: string): DemoLobbyRecord | null {
+  const normalized = code.trim().toLowerCase();
+  return getDemoLobbies().find((lobby) => lobby.invite_code.toLowerCase() === normalized) ?? null;
+}
+
 export function getDemoLobbyPlayers(lobbyId: string): DemoLeaderboardPlayer[] {
   const dateSlots = getRecentDateSlots(12);
   const seeds = DEMO_ROSTERS[lobbyId] ?? SHOWCASE_PLAYERS;
@@ -662,8 +695,8 @@ export function getDemoLobbyPlayers(lobbyId: string): DemoLeaderboardPlayer[] {
 export function getDemoLobbyDirectory(): LobbyDirectoryItem[] {
   return getDemoLobbies().map((lobby) => {
     const players = getDemoLobbyPlayers(lobby.id);
-    const rankedByLp = [...players].sort((a, b) => b.current_absolute_lp - a.current_absolute_lp);
-    const leaderPlayer = rankedByLp[0] ?? null;
+    const ranked = sortPlayersByScoringMode(players, lobby.settings.scoringMode);
+    const leaderPlayer = ranked[0] ?? null;
     const platforms = Array.from(new Set(players.map((p) => p.platform)));
 
     return {
@@ -674,6 +707,9 @@ export function getDemoLobbyDirectory(): LobbyDirectoryItem[] {
       active: lobby.active,
       views_count: lobby.views_count,
       player_count: players.length,
+      max_players: lobby.settings.maxPlayers,
+      scoring_mode: lobby.settings.scoringMode,
+      visibility: lobby.visibility,
       leader: leaderPlayer
         ? {
             game_name: leaderPlayer.game_name,
@@ -685,11 +721,15 @@ export function getDemoLobbyDirectory(): LobbyDirectoryItem[] {
             delta: leaderPlayer.delta,
           }
         : null,
-      top_players: rankedByLp.slice(0, 3).map((p) => ({
+      top_players: ranked.slice(0, 3).map((p) => ({
         game_name: p.game_name,
+        tag_line: p.tag_line,
         profile_icon_id: p.profile_icon_id,
         tier: p.tier,
+        division: p.division,
+        lp: p.lp,
         delta: p.delta,
+        current_absolute_lp: p.current_absolute_lp,
       })),
       platforms,
       participant_names: players.map((p) => `${p.game_name}#${p.tag_line}`),
@@ -750,8 +790,7 @@ export function getDemoPlayerFullData(
   const wins = 35 + Math.floor(rand() * 65);
   const losses = 30 + Math.floor(rand() * 60);
   const winrate = Math.round((wins / (wins + losses)) * 100);
-  const iconIds = [6, 7, 10, 11, 19, 23, 28, 29];
-  const profileIconId = iconIds[seed % iconIds.length];
+  const profileIconId = MODERN_FALLBACK_ICONS[seed % MODERN_FALLBACK_ICONS.length];
 
   return {
     game_name: cleanName,

@@ -11,6 +11,7 @@ export type Json =
 export interface LobbySettings {
   maxPlayers?: number;
   defaultPlatform?: string;
+  scoringMode?: 'lp_delta' | 'absolute_elo';
   refreshCooldownMinutes?: number;
   lastRefreshedAt?: string;
   [key: string]: Json | undefined;
@@ -30,6 +31,9 @@ export interface Database {
           created_by: string | null
           plan_tier: string
           views_count: number
+          visibility: 'public' | 'unlisted' | 'private'
+          invite_code: string | null
+          invites_open: boolean
         }
         Insert: {
           id?: string
@@ -41,6 +45,9 @@ export interface Database {
           created_by?: string | null
           plan_tier?: string
           views_count?: number
+          visibility?: 'public' | 'unlisted' | 'private'
+          invite_code?: string | null
+          invites_open?: boolean
         }
         Update: {
           id?: string
@@ -52,6 +59,9 @@ export interface Database {
           created_by?: string | null
           plan_tier?: string
           views_count?: number
+          visibility?: 'public' | 'unlisted' | 'private'
+          invite_code?: string | null
+          invites_open?: boolean
         }
       }
       players: {
