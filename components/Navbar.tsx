@@ -6,7 +6,7 @@ import MobileNavMenu from '@/components/MobileNavMenu';
 
 /**
  * Shared global Navbar rendered in app/layout.tsx.
- * Sharp esports bar: clean brand mark, Salas, + Crear sala, Auth, and portal-based mobile menu.
+ * Clean non-redundant navigation: SoloQ Race (/), Explorar (/), + Crear sala (/lobbies/new), Auth, and Mobile menu.
  */
 export default async function Navbar() {
   const user = await getAuthUser();
@@ -14,7 +14,7 @@ export default async function Navbar() {
   return (
     <header className="sticky top-0 z-40 w-full border-b border-white/[0.07] bg-[#090B10]/92 backdrop-blur-md">
       <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8 h-14 flex items-center justify-between gap-4">
-        {/* Clean Brand Wordmark (no outer box) */}
+        {/* Clean Brand Wordmark */}
         <Link href="/" className="inline-flex items-center gap-2 group shrink-0">
           <Trophy className="w-[18px] h-[18px] text-[#D4AF5A] transition-colors group-hover:text-[#E6C56E]" />
           <span className="font-display font-bold uppercase tracking-[0.07em] text-xl leading-none text-white">
@@ -26,10 +26,10 @@ export default async function Navbar() {
         <div className="flex items-center gap-3">
           <nav aria-label="Navegación principal" className="hidden md:flex items-center gap-4">
             <Link
-              href="/lobbies"
+              href="/"
               className="text-xs font-medium uppercase tracking-[0.08em] text-slate-300 hover:text-white transition-colors"
             >
-              Salas
+              Explorar
             </Link>
             <Link
               href="/lobbies/new"

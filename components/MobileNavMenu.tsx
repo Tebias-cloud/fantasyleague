@@ -11,11 +11,6 @@ interface MobileNavMenuProps {
   userEmail: string | null;
 }
 
-const NAV_LINKS = [
-  { href: '/', label: 'Inicio' },
-  { href: '/lobbies', label: 'Salas' },
-];
-
 const emptySubscribe = () => () => {};
 
 /**
@@ -28,7 +23,6 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
   const pathname = usePathname();
   const isClient = useSyncExternalStore(emptySubscribe, () => true, () => false);
 
-  // Auto-close cleanly whenever route navigation completes without calling setState in an effect
   const isMenuVisible = isOpen && openedPathname === pathname;
 
   const openMenu = () => {
@@ -98,8 +92,8 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                 </button>
               </div>
 
-              {/* Navigation Links */}
-              <nav aria-label="Navegación móvil" className="py-5 space-y-2 flex-1">
+              {/* Clean Non-Redundant Navigation */}
+              <nav aria-label="Navegación móvil" className="py-5 space-y-3 flex-1">
                 <Link
                   href="/lobbies/new"
                   onClick={closeMenu}
@@ -109,41 +103,20 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                   Crear sala
                 </Link>
 
-                <div className="pt-2 divide-y divide-white/[0.07] border-y border-white/[0.07]">
-                  {NAV_LINKS.map((item) => (
-                    <Link
-                      key={item.href}
-                      href={item.href}
-                      onClick={closeMenu}
-                      className="flex items-center justify-between py-3.5 px-1 text-base font-medium text-slate-100 hover:text-[#D4AF5A] transition-colors"
-                    >
-                      <span>{item.label}</span>
-                      <ArrowRight className="w-4 h-4 text-slate-500" />
-                    </Link>
-                  ))}
-                </div>
-
-                <div className="pt-4 flex items-center gap-4 px-1 text-xs text-slate-400">
+                <div className="border-y border-white/[0.07]">
                   <Link
-                    href="/terms"
+                    href="/"
                     onClick={closeMenu}
-                    className="hover:text-[#D4AF5A] transition-colors py-1"
+                    className="flex items-center justify-between py-3.5 px-1 text-base font-medium text-slate-100 hover:text-[#D4AF5A] transition-colors"
                   >
-                    Terms of Service
-                  </Link>
-                  <span className="text-slate-700">·</span>
-                  <Link
-                    href="/privacy"
-                    onClick={closeMenu}
-                    className="hover:text-[#D4AF5A] transition-colors py-1"
-                  >
-                    Privacy Policy
+                    <span>Explorar</span>
+                    <ArrowRight className="w-4 h-4 text-slate-500" />
                   </Link>
                 </div>
               </nav>
 
-              {/* Auth Section */}
-              <div className="pt-4 pb-4 border-t border-white/[0.08]">
+              {/* Auth + Discreet Legal Links at Footer */}
+              <div className="pt-4 pb-4 border-t border-white/[0.08] space-y-4">
                 {userEmail ? (
                   <div className="space-y-2.5">
                     <div className="flex items-center gap-2.5 px-1 py-1.5 text-slate-200">
@@ -167,9 +140,27 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                     className="w-full inline-flex items-center justify-center gap-2 bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.10] text-slate-100 font-semibold text-sm py-3 px-4 rounded-sm transition-colors"
                   >
                     <LogIn className="w-4 h-4" />
-                    Iniciar sesión
+                    Entrar
                   </Link>
                 )}
+
+                <div className="flex items-center justify-center gap-3 text-[11px] text-slate-500">
+                  <Link
+                    href="/terms"
+                    onClick={closeMenu}
+                    className="hover:text-[#D4AF5A] transition-colors py-1"
+                  >
+                    Terms of Service
+                  </Link>
+                  <span className="text-slate-700">·</span>
+                  <Link
+                    href="/privacy"
+                    onClick={closeMenu}
+                    className="hover:text-[#D4AF5A] transition-colors py-1"
+                  >
+                    Privacy Policy
+                  </Link>
+                </div>
               </div>
             </div>
           </div>,

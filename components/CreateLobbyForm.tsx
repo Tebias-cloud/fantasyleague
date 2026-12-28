@@ -1,16 +1,8 @@
 "use client";
 
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
-import {
-  Calendar,
-  Gamepad2,
-  Globe,
-  Loader2,
-  Plus,
-  Users,
-  X,
-} from 'lucide-react';
+import { ChevronDown, ClipboardPaste, Loader2, Plus, X } from 'lucide-react';
 import { createLobby } from '@/app/actions/lobby-actions';
 import {
   MAX_LOBBY_DURATION_DAYS,
@@ -22,6 +14,7 @@ import {
 import {
   DEFAULT_RIOT_PLATFORM,
   RIOT_PLATFORMS,
+  RIOT_PLATFORM_MAP,
   type RiotPlatform,
 } from '@/lib/riot-regions';
 
@@ -41,7 +34,7 @@ const DURATION_PRESETS: Array<{ value: DurationPreset; label: string }> = [
   { value: 'custom', label: 'Personalizado' },
 ];
 
-const MAX_PLAYER_OPTIONS = [10, 20, 50] as const;
+const MAX_PLAYER_OPTIONS = [10, 20] as const;
 
 function toLocalDateInputValue(date: Date): string {
   const year = date.getFullYear();
@@ -69,6 +62,7 @@ function formatShortDateEs(isoDate: string): string {
 export default function CreateLobbyForm() {
   const router = useRouter();
   const todayStr = useMemo(() => toLocalDateInputValue(new Date()), []);
+  const tagInputRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState('');
   const [durationPreset, setDurationPreset] = useState<DurationPreset>(14);
@@ -78,10 +72,15 @@ export default function CreateLobbyForm() {
   );
   const [maxPlayers, setMaxPlayers] = useState<number>(10);
 
-  // Participant builder state
-  const [riotIdInput, setRiotIdInput] = useState('');
+  // Split LoL-client participant inputs
+  const [gameNameInput, setGameNameInput] = useState('');
+  const [tagLineInput, setTagLineInput] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState<RiotPlatform>(DEFAULT_RIOT_PLATFORM);
   const [participants, setParticipants] = useState<DraftParticipant[]>([]);
+
+  // Collapsible bulk paste drawer
+  const [showBulkPaste, setShowBulkPaste] = useState(false);
+  const [bulkText, setBulkText] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -124,13 +123,12 @@ export default function CreateLobbyForm() {
 
     const combinedCount = participants.length + additions.length;
     if (combinedCount > MAX_LOBBY_PLAYERS) {
-      setError(`El límite máximo permitido es de ${MAX_LOBBY_PLAYERS} jugadores.`);
+      setError(`El límite máximo es de ${MAX_LOBBY_PLAYERS} jugadores por sala.`);
       return false;
     }
 
     if (combinedCount > maxPlayers) {
-      const nextCap = MAX_PLAYER_OPTIONS.find((cap) => cap >= combinedCount) ?? MAX_LOBBY_PLAYERS;
-      setMaxPlayers(nextCap);
+      setMaxPlayers(MAX_LOBBY_PLAYERS);
     }
 
     setParticipants((prev) => [...prev, ...additions]);
@@ -138,29 +136,84 @@ export default function CreateLobbyForm() {
     return true;
   };
 
-  const handleAddSingleOrList = () => {
-    if (!riotIdInput.trim()) return;
-    const ok = appendRawLines(riotIdInput, selectedPlatform);
+  const handleAddSinglePlayer = () => {
+    const cleanName = gameNameInput.trim();
+    const cleanTag = tagLineInput.trim().replace(/^#/, '');
+
+    if (!cleanName && !cleanTag) return;
+
+    // Support if user somehow kept # inside first input
+    if (cleanName.includes('#') && !cleanTag) {
+      const ok = appendRawLines(cleanName, selectedPlatform);
+      if (ok) {
+        setGameNameInput('');
+        setTagLineInput('');
+      }
+      return;
+    }
+
+    if (!cleanName || !cleanTag) {
+      setError('Completa el nombre de invocador y su TAG (ej: Faker y KR1).');
+      return;
+    }
+
+    const ok = appendRawLines(`${cleanName}#${cleanTag}`, selectedPlatform);
     if (ok) {
-      setRiotIdInput('');
+      setGameNameInput('');
+      setTagLineInput('');
     }
   };
 
-  const handleInputKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+  const handleGameNameChange = (value: string) => {
+    const hashIdx = value.indexOf('#');
+    if (hashIdx >= 0) {
+      const left = value.slice(0, hashIdx);
+      const right = value.slice(hashIdx + 1).replace(/#/g, '');
+      setGameNameInput(left);
+      if (right) {
+        setTagLineInput(right.slice(0, 8));
+      }
+      tagInputRef.current?.focus();
+      return;
+    }
+    setGameNameInput(value);
+  };
+
+  const handleGameNamePaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
+    const pasted = e.clipboardData.getData('text');
+    if (!pasted) return;
+
+    // Multiline paste -> import all directly
+    if (/[\r\n]/.test(pasted)) {
+      e.preventDefault();
+      appendRawLines(pasted, selectedPlatform);
+      return;
+    }
+
+    // Single-line "Name#TAG" paste -> split cleanly into both inputs
+    const hashIdx = pasted.indexOf('#');
+    if (hashIdx > 0) {
+      e.preventDefault();
+      const left = pasted.slice(0, hashIdx).trim();
+      const right = pasted.slice(hashIdx + 1).trim().replace(/^#/, '');
+      setGameNameInput(left);
+      setTagLineInput(right.slice(0, 8));
+      setError(null);
+    }
+  };
+
+  const handlePlayerKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === 'Enter') {
       e.preventDefault();
-      handleAddSingleOrList();
+      handleAddSinglePlayer();
     }
   };
 
-  const handleInputPaste = (e: React.ClipboardEvent<HTMLInputElement>) => {
-    const pasted = e.clipboardData.getData('text');
-    if (pasted && /[\r\n]/.test(pasted)) {
-      e.preventDefault();
-      const ok = appendRawLines(pasted, selectedPlatform);
-      if (ok) {
-        setRiotIdInput('');
-      }
+  const handleImportBulk = () => {
+    const ok = appendRawLines(bulkText, selectedPlatform);
+    if (ok) {
+      setBulkText('');
+      setShowBulkPaste(false);
     }
   };
 
@@ -201,11 +254,19 @@ export default function CreateLobbyForm() {
       return;
     }
 
-    // Include any pending text typed in the Riot ID input seamlessly
+    // Include any pending player currently typed in the inputs
     const finalParticipants = [...participants];
-    if (riotIdInput.trim()) {
+    const pendingName = gameNameInput.trim();
+    const pendingTag = tagLineInput.trim().replace(/^#/, '');
+
+    if (pendingName || pendingTag) {
+      const pendingRaw =
+        pendingName.includes('#') && !pendingTag
+          ? pendingName
+          : `${pendingName}#${pendingTag}`;
+
       const parsedPending = parseAndValidateRiotIdList(
-        riotIdInput.trim(),
+        pendingRaw,
         MAX_LOBBY_PLAYERS,
         selectedPlatform,
       );
@@ -213,6 +274,7 @@ export default function CreateLobbyForm() {
         setError(parsedPending.error);
         return;
       }
+
       const existingKeys = new Set(finalParticipants.map((p) => p.key));
       for (const item of parsedPending.players) {
         if (!existingKeys.has(item.key)) {
@@ -228,15 +290,19 @@ export default function CreateLobbyForm() {
     }
 
     if (finalParticipants.length === 0) {
-      setError('Añade al menos un jugador (ej: Nombre#TAG).');
+      setError('Añade al menos 1 jugador para crear la sala.');
       return;
     }
 
-    const effectiveMax = Math.max(maxPlayers, finalParticipants.length);
     if (finalParticipants.length > MAX_LOBBY_PLAYERS) {
       setError(`El máximo permitido es de ${MAX_LOBBY_PLAYERS} jugadores.`);
       return;
     }
+
+    const effectiveMax = Math.min(
+      MAX_LOBBY_PLAYERS,
+      Math.max(maxPlayers, finalParticipants.length),
+    );
 
     const serializedPlayers = finalParticipants
       .map((p) => `${p.gameName}#${p.tagLine} @${p.platform}`)
@@ -268,10 +334,10 @@ export default function CreateLobbyForm() {
   return (
     <form
       onSubmit={handleSubmit}
-      className="w-full bg-[#10141D] border border-white/[0.08] rounded-2xl p-5 sm:p-7 shadow-[0_24px_64px_-28px_rgba(0,0,0,0.85)] space-y-6"
+      className="w-full bg-[#10141D] border border-white/[0.08] rounded-sm p-5 sm:p-6 space-y-6"
     >
       {error && (
-        <div className="p-3.5 bg-rose-500/[0.08] border border-rose-500/25 rounded-xl text-rose-200 text-xs font-medium leading-relaxed">
+        <div className="p-3 bg-rose-500/[0.08] border border-rose-500/25 rounded-sm text-rose-200 text-xs font-medium leading-relaxed">
           {error}
         </div>
       )}
@@ -280,30 +346,29 @@ export default function CreateLobbyForm() {
       <div className="space-y-2">
         <label
           htmlFor="lobby-name"
-          className="block text-xs font-medium text-slate-300"
+          className="block font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200"
         >
           Nombre de la sala
         </label>
-        <div className="relative">
-          <Gamepad2 className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
-          <input
-            id="lobby-name"
-            required
-            type="text"
-            value={name}
-            onChange={(e) => setName(e.target.value)}
-            placeholder="Ej: SoloQ Split de Verano"
-            className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-10 pr-4 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/35 transition-colors"
-          />
-        </div>
+        <input
+          id="lobby-name"
+          required
+          type="text"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          placeholder="Ej: SoloQ Split de Verano"
+          className="w-full bg-[#0A0D13] border border-white/[0.09] hover:border-white/[0.16] focus:border-[#C89B3C]/65 rounded-sm py-2.5 px-3.5 text-sm text-white placeholder-slate-500 outline-none transition-colors"
+        />
       </div>
 
       {/* 2. Duración rápida (7d · 14d · 30d · Personalizado) */}
-      <div className="space-y-2.5">
+      <div className="space-y-2.5 border-t border-white/[0.06] pt-5">
         <div className="flex items-center justify-between gap-2">
-          <span className="text-xs font-medium text-slate-300">Duración</span>
+          <span className="font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200">
+            Duración
+          </span>
           {durationPreset !== 'custom' && (
-            <span className="text-xs text-slate-500 tabular-nums">
+            <span className="text-xs text-slate-400 tabular-nums">
               Hoy → {formatShortDateEs(effectiveDates.endDate)}
             </span>
           )}
@@ -324,10 +389,10 @@ export default function CreateLobbyForm() {
                   setDurationPreset(preset.value);
                   setError(null);
                 }}
-                className={`px-3 py-2 rounded-xl text-xs font-semibold border transition-colors cursor-pointer ${
+                className={`px-3 py-2 rounded-sm text-xs font-semibold border transition-colors cursor-pointer ${
                   active
-                    ? 'bg-[#C89B3C]/15 border-[#C89B3C]/45 text-[#D4AF5A]'
-                    : 'bg-[#0A0D13] border-white/[0.08] text-slate-400 hover:text-slate-200 hover:border-white/[0.15]'
+                    ? 'bg-[#C89B3C]/15 border-[#C89B3C]/55 text-[#D4AF5A]'
+                    : 'bg-[#0A0D13] border-white/[0.08] text-slate-400 hover:text-slate-200 hover:border-white/[0.16]'
                 }`}
               >
                 {preset.label}
@@ -341,29 +406,23 @@ export default function CreateLobbyForm() {
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1.5">Inicio</label>
-                <div className="relative">
-                  <Calendar className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                  <input
-                    required
-                    type="date"
-                    value={customStartDate}
-                    onChange={(e) => setCustomStartDate(e.target.value)}
-                    className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-9 pr-3 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 [&::-webkit-calendar-picker-indicator]:invert"
-                  />
-                </div>
+                <input
+                  required
+                  type="date"
+                  value={customStartDate}
+                  onChange={(e) => setCustomStartDate(e.target.value)}
+                  className="w-full bg-[#0A0D13] border border-white/[0.09] focus:border-[#C89B3C]/65 rounded-sm py-2.5 px-3 text-sm text-white outline-none [&::-webkit-calendar-picker-indicator]:invert"
+                />
               </div>
               <div>
                 <label className="block text-[11px] text-slate-400 mb-1.5">Fin</label>
-                <div className="relative">
-                  <Calendar className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
-                  <input
-                    required
-                    type="date"
-                    value={customEndDate}
-                    onChange={(e) => setCustomEndDate(e.target.value)}
-                    className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-9 pr-3 text-sm text-white focus:outline-none focus:border-[#C89B3C]/60 [&::-webkit-calendar-picker-indicator]:invert"
-                  />
-                </div>
+                <input
+                  required
+                  type="date"
+                  value={customEndDate}
+                  onChange={(e) => setCustomEndDate(e.target.value)}
+                  className="w-full bg-[#0A0D13] border border-white/[0.09] focus:border-[#C89B3C]/65 rounded-sm py-2.5 px-3 text-sm text-white outline-none [&::-webkit-calendar-picker-indicator]:invert"
+                />
               </div>
             </div>
             <p className="text-[11px] text-slate-500">
@@ -373,51 +432,108 @@ export default function CreateLobbyForm() {
         )}
       </div>
 
-      {/* 3. Constructor de participantes (Input + Servidor + Añadir + Chips editables + Pegado multilínea) */}
-      <div className="space-y-3">
-        <div className="flex items-center justify-between gap-2">
-          <label htmlFor="participant-riot-id" className="text-xs font-medium text-slate-300">
-            Participantes
-          </label>
-          <span className="text-xs text-slate-400 tabular-nums">
-            <strong className="text-slate-200 font-semibold">{participants.length}</strong> /{' '}
-            {maxPlayers}
-          </span>
+      {/* 3. Participantes (Cabecera con Cupo 10 / 20 + Inputs separados estilo cliente LoL) */}
+      <div className="space-y-3 border-t border-white/[0.06] pt-5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex items-baseline gap-2.5">
+            <label
+              htmlFor="participant-game-name"
+              className="font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200"
+            >
+              Participantes
+            </label>
+            <span className="text-xs text-slate-400 tabular-nums">
+              <strong className="text-white font-semibold">{participants.length}</strong> /{' '}
+              {maxPlayers}
+            </span>
+          </div>
+
+          {/* Cap Selector (10 | 20) directly in header */}
+          <div className="flex items-center gap-2">
+            <span className="text-[11px] text-slate-500">Cupo máx.</span>
+            <div
+              role="group"
+              aria-label="Cupo máximo de participantes"
+              className="inline-flex items-center bg-[#0A0D13] border border-white/[0.08] rounded-sm p-0.5"
+            >
+              {MAX_PLAYER_OPTIONS.map((cap) => (
+                <button
+                  key={cap}
+                  type="button"
+                  disabled={cap < participants.length}
+                  onClick={() => setMaxPlayers(cap)}
+                  className={`px-2.5 py-0.5 rounded-sm text-xs font-semibold tabular-nums transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+                    maxPlayers === cap
+                      ? 'bg-[#C89B3C]/20 text-[#D4AF5A]'
+                      : 'text-slate-400 hover:text-slate-200'
+                  }`}
+                >
+                  {cap}
+                </button>
+              ))}
+            </div>
+          </div>
         </div>
 
+        {/* Split LoL-Client Row: [ Invocador ] # [ TAG ] + [ Servidor ] + [ + Añadir ] */}
         <div className="flex flex-col sm:flex-row gap-2">
-          <input
-            id="participant-riot-id"
-            type="text"
-            value={riotIdInput}
-            onChange={(e) => setRiotIdInput(e.target.value)}
-            onKeyDown={handleInputKeyDown}
-            onPaste={handleInputPaste}
-            placeholder="Nombre#TAG (o pega varias líneas)"
-            className="flex-1 bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 px-3.5 text-sm text-white placeholder-slate-500 focus:outline-none focus:border-[#C89B3C]/60 focus:ring-1 focus:ring-[#C89B3C]/35 transition-colors"
-          />
+          <div className="flex flex-1 items-center bg-[#0A0D13] border border-white/[0.09] focus-within:border-[#C89B3C]/65 rounded-sm transition-colors min-w-0">
+            <input
+              id="participant-game-name"
+              type="text"
+              value={gameNameInput}
+              onChange={(e) => handleGameNameChange(e.target.value)}
+              onPaste={handleGameNamePaste}
+              onKeyDown={handlePlayerKeyDown}
+              placeholder="Invocador"
+              aria-label="Nombre de invocador"
+              className="min-w-0 flex-1 bg-transparent py-2.5 pl-3 pr-2 text-sm text-white placeholder-slate-500 outline-none"
+            />
+            <span
+              aria-hidden="true"
+              className="text-slate-500 font-semibold text-sm select-none px-0.5"
+            >
+              #
+            </span>
+            <input
+              ref={tagInputRef}
+              id="participant-tag-line"
+              type="text"
+              maxLength={8}
+              value={tagLineInput}
+              onChange={(e) => setTagLineInput(e.target.value.replace(/^#/, ''))}
+              onKeyDown={handlePlayerKeyDown}
+              placeholder="TAG"
+              aria-label="TAG del invocador"
+              className="w-20 sm:w-24 shrink-0 bg-transparent py-2.5 pl-1.5 pr-3 text-sm text-white placeholder-slate-500 outline-none uppercase"
+            />
+          </div>
 
-          <div className="flex gap-2">
-            <div className="relative flex-1 sm:w-36 sm:flex-none">
-              <Globe className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-500" />
+          <div className="flex gap-2 shrink-0">
+            {/* iOS-Safari-safe server select (zero overlapping left icon, human-friendly codes only) */}
+            <div className="relative flex-1 sm:w-24 sm:flex-none">
               <select
                 aria-label="Servidor del jugador"
                 value={selectedPlatform}
                 onChange={(e) => setSelectedPlatform(e.target.value as RiotPlatform)}
-                className="w-full bg-[#0A0D13] border border-white/[0.08] rounded-xl py-2.5 pl-8 pr-2.5 text-xs font-medium text-slate-200 focus:outline-none focus:border-[#C89B3C]/60 cursor-pointer"
+                className="w-full appearance-none bg-[#0A0D13] border border-white/[0.09] hover:border-white/[0.16] focus:border-[#C89B3C]/65 rounded-sm py-2.5 pl-3 pr-7 text-xs font-semibold text-slate-100 outline-none cursor-pointer"
               >
                 {RIOT_PLATFORMS.map((region) => (
                   <option key={region.platform} value={region.platform} className="bg-[#10141D]">
-                    {region.shortLabel}
+                    {region.code}
                   </option>
                 ))}
               </select>
+              <ChevronDown
+                aria-hidden="true"
+                className="pointer-events-none absolute right-2 top-1/2 -translate-y-1/2 w-3.5 h-3.5 text-slate-400"
+              />
             </div>
 
             <button
               type="button"
-              onClick={handleAddSingleOrList}
-              className="inline-flex items-center justify-center gap-1.5 bg-white/[0.06] hover:bg-white/[0.11] border border-white/[0.10] text-slate-100 text-xs font-semibold px-4 py-2.5 rounded-xl transition-colors shrink-0 cursor-pointer"
+              onClick={handleAddSinglePlayer}
+              className="inline-flex items-center justify-center gap-1.5 bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.12] text-white text-xs font-semibold px-4 py-2.5 rounded-sm transition-colors shrink-0 cursor-pointer touch-manipulation"
             >
               <Plus className="w-3.5 h-3.5" />
               Añadir
@@ -425,83 +541,112 @@ export default function CreateLobbyForm() {
           </div>
         </div>
 
-        {/* Participant Chips */}
-        {participants.length > 0 ? (
+        {/* Added Participants List (mixed servers freely) */}
+        {participants.length > 0 && (
           <div className="flex flex-wrap gap-2 pt-1">
             {participants.map((p) => (
               <div
                 key={p.key}
-                className="inline-flex items-center gap-1.5 bg-[#0A0D13] border border-white/[0.09] rounded-lg pl-2.5 pr-1.5 py-1 text-xs"
+                className="inline-flex items-center gap-1.5 bg-[#0A0D13] border border-white/[0.09] rounded-sm pl-2.5 pr-1 py-1 text-xs"
               >
                 <span className="font-medium text-slate-100">
                   {p.gameName}
                   <span className="text-slate-500">#{p.tagLine}</span>
                 </span>
-
-                <select
-                  aria-label={`Servidor de ${p.gameName}#${p.tagLine}`}
-                  value={p.platform}
-                  onChange={(e) =>
-                    updateParticipantPlatform(p.key, e.target.value as RiotPlatform)
-                  }
-                  className="bg-white/[0.05] border border-white/[0.08] rounded px-1.5 py-0.5 text-[10px] font-semibold text-[#D4AF5A] outline-none cursor-pointer"
-                >
-                  {RIOT_PLATFORMS.map((region) => (
-                    <option key={region.platform} value={region.platform} className="bg-[#10141D]">
-                      {region.code}
-                    </option>
-                  ))}
-                </select>
+                <span className="text-slate-600">·</span>
+                <div className="relative inline-flex items-center">
+                  <select
+                    aria-label={`Servidor de ${p.gameName}#${p.tagLine}`}
+                    value={p.platform}
+                    onChange={(e) =>
+                      updateParticipantPlatform(p.key, e.target.value as RiotPlatform)
+                    }
+                    className="appearance-none bg-transparent pr-3.5 py-0.5 text-[11px] font-semibold text-[#D4AF5A] outline-none cursor-pointer"
+                  >
+                    {RIOT_PLATFORMS.map((region) => (
+                      <option key={region.platform} value={region.platform} className="bg-[#10141D]">
+                        {RIOT_PLATFORM_MAP[region.platform].code}
+                      </option>
+                    ))}
+                  </select>
+                  <ChevronDown
+                    aria-hidden="true"
+                    className="pointer-events-none absolute right-0 w-3 h-3 text-slate-500"
+                  />
+                </div>
 
                 <button
                   type="button"
                   onClick={() => removeParticipant(p.key)}
                   aria-label={`Quitar a ${p.gameName}#${p.tagLine}`}
-                  className="p-0.5 rounded text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-sm text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer"
                 >
                   <X className="w-3.5 h-3.5" />
                 </button>
               </div>
             ))}
           </div>
-        ) : (
-          <p className="text-[11px] text-slate-500">
-            Cuentas Unranked y Ranked pueden competir juntas. Soporta pegado de varias líneas (ej.{' '}
-            <span className="text-slate-400">Nombre#TAG @EUW</span>).
+        )}
+
+        {/* Helpful note + discrete collapsible bulk paste */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5">
+          <p className="text-xs text-slate-500">
+            Empieza con al menos 1 jugador; podrás añadir más después y mezclar servidores libremente.
           </p>
+
+          <button
+            type="button"
+            onClick={() => setShowBulkPaste((prev) => !prev)}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-[#D4AF5A] transition-colors self-start sm:self-auto shrink-0 cursor-pointer"
+          >
+            <ClipboardPaste className="w-3.5 h-3.5" />
+            {showBulkPaste ? 'Ocultar pegado múltiple' : 'Pegar varios a la vez'}
+          </button>
+        </div>
+
+        {showBulkPaste && (
+          <div className="p-3.5 bg-[#0A0D13] border border-white/[0.08] rounded-sm space-y-2.5">
+            <label htmlFor="bulk-players-textarea" className="block text-xs text-slate-300">
+              Pega una lista (un jugador por línea, usando el servidor seleccionado arriba:{' '}
+              <strong className="text-[#D4AF5A]">{RIOT_PLATFORM_MAP[selectedPlatform].code}</strong>)
+            </label>
+            <textarea
+              id="bulk-players-textarea"
+              rows={3}
+              value={bulkText}
+              onChange={(e) => setBulkText(e.target.value)}
+              placeholder={'KestrelMid#LAS\nValkyrieADC#NA1'}
+              className="w-full bg-[#10141D] border border-white/[0.08] focus:border-[#C89B3C]/65 rounded-sm p-2.5 text-xs text-white placeholder-slate-500 outline-none resize-none"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setBulkText('');
+                  setShowBulkPaste(false);
+                }}
+                className="px-3 py-1.5 rounded-sm text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleImportBulk}
+                className="px-3.5 py-1.5 rounded-sm bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.10] text-xs font-semibold text-white transition-colors cursor-pointer"
+              >
+                Importar lista
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
-      {/* 4. Cupo máximo compacto + Submit */}
-      <div className="pt-4 border-t border-white/[0.06] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-        <div className="flex items-center gap-2.5">
-          <span className="inline-flex items-center gap-1.5 text-xs text-slate-400">
-            <Users className="w-3.5 h-3.5 text-slate-500" />
-            Cupo máx.
-          </span>
-          <div className="inline-flex items-center p-0.5 rounded-lg bg-[#0A0D13] border border-white/[0.08]">
-            {MAX_PLAYER_OPTIONS.map((cap) => (
-              <button
-                key={cap}
-                type="button"
-                disabled={cap < participants.length}
-                onClick={() => setMaxPlayers(cap)}
-                className={`px-2.5 py-1 rounded-md text-xs font-medium tabular-nums transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
-                  maxPlayers === cap
-                    ? 'bg-white/[0.10] text-white'
-                    : 'text-slate-400 hover:text-slate-200'
-                }`}
-              >
-                {cap}
-              </button>
-            ))}
-          </div>
-        </div>
-
+      {/* 4. Submit Action */}
+      <div className="pt-4 border-t border-white/[0.06] flex justify-end">
         <button
           type="submit"
           disabled={isSubmitting}
-          className="inline-flex items-center justify-center gap-2 bg-[#C89B3C] hover:bg-[#D6AA4B] disabled:opacity-60 disabled:cursor-not-allowed text-[#090B10] font-semibold text-sm py-2.5 px-6 rounded-xl transition-colors cursor-pointer"
+          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 bg-[#C89B3C] hover:bg-[#D6AA4B] disabled:opacity-60 disabled:cursor-not-allowed text-[#090B10] font-display font-bold uppercase tracking-[0.07em] text-base py-2.5 px-7 rounded-sm transition-colors cursor-pointer touch-manipulation"
         >
           {isSubmitting ? (
             <>

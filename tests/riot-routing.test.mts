@@ -18,7 +18,11 @@ import {
   resetHostRateLimits,
 } from '@/lib/riot-api';
 import { resetRiotApiKeyInvalidFlag } from '@/lib/demo-mode';
-import { parseAndValidateRiotIdList } from '@/lib/lobby-validation';
+import {
+  MAX_LOBBY_PLAYERS,
+  clampMaxPlayers,
+  parseAndValidateRiotIdList,
+} from '@/lib/lobby-validation';
 
 describe('Riot regional routing & platform mapping', () => {
   it('maps all 14 official LoL platforms and splits SEA account-v1 (asia) vs match-v5 (sea)', () => {
@@ -196,5 +200,18 @@ describe('Riot regional routing & platform mapping', () => {
 
     const badRegion = parseAndValidateRiotIdList('Player#123 @MARS', 10, 'la2');
     assert.equal(badRegion.valid, false);
+  });
+
+  it('exposes clean human-friendly server codes and enforces 20-player MVP cap', () => {
+    const expectedCodes = [
+      'LAS', 'LAN', 'NA', 'BR', 'EUW', 'EUNE', 'TR', 'RU', 'KR', 'JP', 'OCE', 'SEA', 'TW', 'VN',
+    ];
+    assert.deepEqual(
+      RIOT_PLATFORMS.map((p) => p.code),
+      expectedCodes,
+    );
+    assert.equal(MAX_LOBBY_PLAYERS, 20);
+    assert.equal(clampMaxPlayers(50), 20);
+    assert.equal(clampMaxPlayers(10), 10);
   });
 });

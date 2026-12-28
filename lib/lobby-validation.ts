@@ -15,7 +15,7 @@ import {
 export const MIN_LOBBY_DURATION_DAYS = 7;
 export const MAX_LOBBY_DURATION_DAYS = 90;
 export const MIN_LOBBY_PLAYERS = 2;
-export const MAX_LOBBY_PLAYERS = 50;
+export const MAX_LOBBY_PLAYERS = 20;
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 

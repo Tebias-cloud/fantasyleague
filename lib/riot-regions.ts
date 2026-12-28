@@ -154,8 +154,8 @@ export const RIOT_PLATFORMS: readonly RiotPlatformConfig[] = [
   },
   {
     platform: 'sg2',
-    code: 'SG',
-    label: 'SEA / SG · Sudeste Asiático (SG2)',
+    code: 'SEA',
+    label: 'SEA · Sudeste Asiático (SG2)',
     shortLabel: 'SEA · SG2',
     accountCluster: 'asia',
     matchCluster: 'sea',
