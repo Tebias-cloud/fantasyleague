@@ -51,8 +51,8 @@ export default function HomeSpotlight({
   const modeLabel =
     featured.scoring_mode === 'absolute_elo'
       ? isEn
-        ? 'By ELO'
-        : 'Por ELO'
+        ? 'By Rank'
+        : 'Por Rango'
       : isEn
         ? 'By +LP'
         : 'Por +LP';

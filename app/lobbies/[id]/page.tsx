@@ -69,7 +69,7 @@ export async function generateMetadata({
     visibility === 'private'
       ? 'Private SoloQ Race room on SoloQ Race.'
       : scoringMode === 'absolute_elo'
-        ? `Live SoloQ standings ranked by Highest ELO for ${name} on SoloQ Race.`
+        ? `Live SoloQ standings ranked by Highest Rank for ${name} on SoloQ Race.`
         : `Live SoloQ standings ranked by LP Gained for ${name} on SoloQ Race.`;
 
   return {

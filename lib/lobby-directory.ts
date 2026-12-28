@@ -290,8 +290,8 @@ export function buildDiscordSummaryText({
   const modeLabel =
     scoringMode === 'absolute_elo'
       ? lang === 'en'
-        ? 'Highest ELO'
-        : 'Mayor ELO'
+        ? 'Highest Rank'
+        : 'Mayor Rango'
       : lang === 'en'
         ? 'LP Gained'
         : 'Subida de LP';

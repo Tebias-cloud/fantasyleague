@@ -65,7 +65,7 @@ export default function PrivacyPage() {
             </h2>
             <p>Utilizamos los datos recopilados exclusivamente para:</p>
             <ul className="list-disc pl-5 space-y-1.5 text-slate-300">
-              <li>Mostrar rankings públicos, balance W/L, diferencias de LP y gráficos históricos de ELO en las salas.</li>
+              <li>Mostrar rankings públicos, balance W/L, diferencias de LP y gráficos históricos de rango y LP en las salas.</li>
               <li>Presentar resúmenes de partidas recientes y promedios de rendimiento (KDA, CS/min, winrate).</li>
               <li>
                 Verificar la propiedad de las salas creadas y restringir acciones administrativas (editar, borrar,

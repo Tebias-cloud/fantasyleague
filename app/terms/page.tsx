@@ -76,7 +76,7 @@ export default function TermsPage() {
               3. Autenticación y Responsabilidades del Usuario
             </h2>
             <p>
-              Explorar salas públicas, consultar rankings, revisar gráficos de ELO y ver historiales de partidas es
+              Explorar salas públicas, consultar rankings, revisar gráficos de rango y LP y ver historiales de partidas es
               completamente abierto y <strong>no requiere iniciar sesión</strong>.
             </p>
             <p>

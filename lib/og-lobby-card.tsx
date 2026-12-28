@@ -63,7 +63,7 @@ export function renderLobbyOgImage(data: OgLobbyCardData | null): ImageResponse 
     );
   }
 
-  const modeBadge = data.scoringMode === 'absolute_elo' ? 'HIGHEST ELO' : 'LP GAINED (+LP)';
+  const modeBadge = data.scoringMode === 'absolute_elo' ? 'HIGHEST RANK' : 'LP GAINED (+LP)';
   const statusText = data.remainingDays > 0 ? `${data.remainingDays}d left` : 'Finished';
   const isPrivate = data.visibility === 'private';
 

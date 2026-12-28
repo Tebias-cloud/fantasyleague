@@ -218,7 +218,7 @@ export default function LobbyAdminControls({
                       {isEn ? 'Most LP Gained' : 'Subida de LP'}
                     </option>
                     <option value="absolute_elo" className="bg-[#10141D]">
-                      {isEn ? 'Highest ELO' : 'Mayor ELO'}
+                      {isEn ? 'Highest Rank' : 'Mayor Rango'}
                     </option>
                   </select>
                 </div>
