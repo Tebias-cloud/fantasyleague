@@ -18,6 +18,7 @@ import {
 import { TrendingUp, Layers, Scale, X } from 'lucide-react';
 import { FALLBACK_DDRAGON_VERSION, getProfileIconUrl } from '@/lib/ddragon';
 import { buildCompressedEloScale } from '@/lib/elo-scale';
+import { getDict, type Locale } from '@/lib/i18n';
 
 type ChartMode = 'delta' | 'wl' | 'elo';
 type SelectionMode = 'top4' | 'all' | 'custom';
@@ -187,6 +188,7 @@ const SafeProfileIcon = React.memo(function SafeProfileIcon({
 interface GlobalChartProps {
   players: Player[];
   ddragonVersion?: string;
+  locale?: Locale;
 }
 
 // Paleta oscura coherente estilo esports (legible y sin neón chillón)
@@ -226,7 +228,9 @@ function EmptyTooltip() {
 const GlobalChart = React.memo(function GlobalChart({
   players,
   ddragonVersion = FALLBACK_DDRAGON_VERSION,
+  locale = 'es',
 }: GlobalChartProps) {
+  const t = getDict(locale).chart;
   const [mode, setMode] = useState<ChartMode>('delta');
   const [selectionMode, setSelectionMode] = useState<SelectionMode>('top4');
   const [customSelected, setCustomSelected] = useState<Set<string>>(() => new Set());
@@ -496,11 +500,11 @@ const GlobalChart = React.memo(function GlobalChart({
       <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3.5 border-b border-white/[0.06]">
         <div className="flex items-center gap-3 flex-wrap">
           <h3 className="font-display font-bold uppercase tracking-[0.06em] text-lg sm:text-xl leading-none text-white">
-            Progreso
+            {t.title}
           </h3>
           {mode === 'elo' && eloScale?.isCompressed && (
             <span className="text-[11px] text-slate-400">
-              · Tramos vacíos comprimidos
+              · {t.compressedNote}
             </span>
           )}
         </div>
@@ -525,7 +529,7 @@ const GlobalChart = React.memo(function GlobalChart({
               }`}
             >
               <TrendingUp className="w-3.5 h-3.5" />
-              LP Ganados
+              {t.modeDelta}
             </button>
             <button
               type="button"
@@ -540,7 +544,7 @@ const GlobalChart = React.memo(function GlobalChart({
               }`}
             >
               <Scale className="w-3.5 h-3.5" />
-              Balance W/L
+              {t.modeWl}
             </button>
             <button
               type="button"
@@ -555,7 +559,7 @@ const GlobalChart = React.memo(function GlobalChart({
               }`}
             >
               <Layers className="w-3.5 h-3.5" />
-              ELO Real
+              {t.modeElo}
             </button>
           </div>
 
@@ -579,7 +583,7 @@ const GlobalChart = React.memo(function GlobalChart({
                     : 'text-slate-400 hover:text-slate-200'
                 }`}
               >
-                {opt.label}
+                {opt.value === 0 ? t.rangeAll : opt.label}
               </button>
             ))}
           </div>
@@ -598,7 +602,7 @@ const GlobalChart = React.memo(function GlobalChart({
               />
               <span className="font-medium text-slate-200">{readout.dateLabel}</span>
               <span className="text-slate-500">
-                {readout.isScrubbing ? '· Lectura en punto' : '· Último registro'}
+                {readout.isScrubbing ? `· ${t.readoutPoint}` : `· ${t.readoutLatest}`}
               </span>
             </div>
 
@@ -606,9 +610,9 @@ const GlobalChart = React.memo(function GlobalChart({
               <button
                 type="button"
                 onClick={() => setPinnedPlayer(null)}
-                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#D4AF5A] bg-[#C89B3C]/12 border border-[#C89B3C]/30 px-2 py-0.5 rounded-md hover:bg-[#C89B3C]/20 transition-colors cursor-pointer"
+                className="inline-flex items-center gap-1 text-[11px] font-medium text-[#D4AF5A] bg-[#C89B3C]/12 border border-[#C89B3C]/30 px-2 py-0.5 rounded-sm hover:bg-[#C89B3C]/20 transition-colors cursor-pointer"
               >
-                Enfocando: {pinnedPlayer}
+                {t.focusing} {pinnedPlayer}
                 <X className="w-3 h-3" />
               </button>
             )}
@@ -826,7 +830,7 @@ const GlobalChart = React.memo(function GlobalChart({
       <div className="pt-3 border-t border-white/[0.06] space-y-2.5">
         <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
           <span className="text-[11px] text-slate-500">
-            Pasa el cursor por un jugador para resaltar · Clic para mostrar u ocultar
+            {t.hint}
           </span>
 
           {players.length > 4 && (
@@ -838,7 +842,7 @@ const GlobalChart = React.memo(function GlobalChart({
                   setPinnedPlayer(null);
                   setHoveredChip(null);
                 }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-sm text-[11px] font-semibold border transition-colors cursor-pointer ${
                   selectionMode === 'top4'
                     ? 'bg-[#C89B3C]/15 border-[#C89B3C]/40 text-[#D4AF5A]'
                     : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'
@@ -853,13 +857,13 @@ const GlobalChart = React.memo(function GlobalChart({
                   setPinnedPlayer(null);
                   setHoveredChip(null);
                 }}
-                className={`px-2.5 py-1 rounded-md text-[11px] font-semibold border transition-colors cursor-pointer ${
+                className={`px-2.5 py-1 rounded-sm text-[11px] font-semibold border transition-colors cursor-pointer ${
                   selectionMode === 'all'
                     ? 'bg-[#C89B3C]/15 border-[#C89B3C]/40 text-[#D4AF5A]'
                     : 'bg-white/[0.03] border-white/[0.08] text-slate-400 hover:text-slate-200'
                 }`}
               >
-                Todos ({players.length})
+                {t.allPlayers} ({players.length})
               </button>
             </div>
           )}

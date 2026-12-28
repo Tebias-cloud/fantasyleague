@@ -4,6 +4,8 @@ import { useState, useMemo, useRef } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ClipboardPaste, Loader2, Plus, X } from 'lucide-react';
 import { createLobby } from '@/app/actions/lobby-actions';
+import { getDict, type Locale } from '@/lib/i18n';
+import type { LobbyScoringMode, LobbyVisibility } from '@/lib/lobby-directory';
 import {
   MAX_LOBBY_DURATION_DAYS,
   MAX_LOBBY_PLAYERS,
@@ -27,12 +29,9 @@ interface DraftParticipant {
   platform: RiotPlatform;
 }
 
-const DURATION_PRESETS: Array<{ value: DurationPreset; label: string }> = [
-  { value: 7, label: '7 días' },
-  { value: 14, label: '14 días' },
-  { value: 30, label: '30 días' },
-  { value: 'custom', label: 'Personalizado' },
-];
+interface CreateLobbyFormProps {
+  locale?: Locale;
+}
 
 const MAX_PLAYER_OPTIONS = [10, 20] as const;
 
@@ -49,22 +48,25 @@ function addDays(base: Date, days: number): Date {
   return next;
 }
 
-function formatShortDateEs(isoDate: string): string {
+function formatShortDate(isoDate: string, locale: Locale): string {
   if (!isoDate) return '';
   const [y, m, d] = isoDate.split('-').map(Number);
   if (!y || !m || !d) return isoDate;
-  return new Date(y, m - 1, d).toLocaleDateString('es-ES', {
+  return new Date(y, m - 1, d).toLocaleDateString(locale === 'en' ? 'en-US' : 'es-ES', {
     day: 'numeric',
     month: 'short',
   });
 }
 
-export default function CreateLobbyForm() {
+export default function CreateLobbyForm({ locale = 'es' }: CreateLobbyFormProps) {
   const router = useRouter();
+  const t = getDict(locale).create;
   const todayStr = useMemo(() => toLocalDateInputValue(new Date()), []);
   const tagInputRef = useRef<HTMLInputElement>(null);
 
   const [name, setName] = useState('');
+  const [scoringMode, setScoringMode] = useState<LobbyScoringMode>('lp_delta');
+  const [visibility, setVisibility] = useState<LobbyVisibility>('public');
   const [durationPreset, setDurationPreset] = useState<DurationPreset>(14);
   const [customStartDate, setCustomStartDate] = useState(() => todayStr);
   const [customEndDate, setCustomEndDate] = useState(() =>
@@ -72,18 +74,23 @@ export default function CreateLobbyForm() {
   );
   const [maxPlayers, setMaxPlayers] = useState<number>(10);
 
-  // Split LoL-client participant inputs
   const [gameNameInput, setGameNameInput] = useState('');
   const [tagLineInput, setTagLineInput] = useState('');
   const [selectedPlatform, setSelectedPlatform] = useState<RiotPlatform>(DEFAULT_RIOT_PLATFORM);
   const [participants, setParticipants] = useState<DraftParticipant[]>([]);
 
-  // Collapsible bulk paste drawer
   const [showBulkPaste, setShowBulkPaste] = useState(false);
   const [bulkText, setBulkText] = useState('');
 
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const durationPresets: Array<{ value: DurationPreset; label: string }> = [
+    { value: 7, label: t.days7 },
+    { value: 14, label: t.days14 },
+    { value: 30, label: t.days30 },
+    { value: 'custom', label: t.custom },
+  ];
 
   const effectiveDates = useMemo(() => {
     if (durationPreset === 'custom') {
@@ -123,7 +130,11 @@ export default function CreateLobbyForm() {
 
     const combinedCount = participants.length + additions.length;
     if (combinedCount > MAX_LOBBY_PLAYERS) {
-      setError(`El límite máximo es de ${MAX_LOBBY_PLAYERS} jugadores por sala.`);
+      setError(
+        locale === 'en'
+          ? `Maximum limit is ${MAX_LOBBY_PLAYERS} players per room.`
+          : `El límite máximo es de ${MAX_LOBBY_PLAYERS} jugadores por sala.`,
+      );
       return false;
     }
 
@@ -142,7 +153,6 @@ export default function CreateLobbyForm() {
 
     if (!cleanName && !cleanTag) return;
 
-    // Support if user somehow kept # inside first input
     if (cleanName.includes('#') && !cleanTag) {
       const ok = appendRawLines(cleanName, selectedPlatform);
       if (ok) {
@@ -153,7 +163,11 @@ export default function CreateLobbyForm() {
     }
 
     if (!cleanName || !cleanTag) {
-      setError('Completa el nombre de invocador y su TAG (ej: Faker y KR1).');
+      setError(
+        locale === 'en'
+          ? 'Enter both summoner name and TAG (e.g. Faker and KR1).'
+          : 'Completa el nombre de invocador y su TAG (ej: Faker y KR1).',
+      );
       return;
     }
 
@@ -183,14 +197,12 @@ export default function CreateLobbyForm() {
     const pasted = e.clipboardData.getData('text');
     if (!pasted) return;
 
-    // Multiline paste -> import all directly
     if (/[\r\n]/.test(pasted)) {
       e.preventDefault();
       appendRawLines(pasted, selectedPlatform);
       return;
     }
 
-    // Single-line "Name#TAG" paste -> split cleanly into both inputs
     const hashIdx = pasted.indexOf('#');
     if (hashIdx > 0) {
       e.preventDefault();
@@ -241,7 +253,7 @@ export default function CreateLobbyForm() {
     setError(null);
 
     if (!name.trim()) {
-      setError('El nombre de la sala es obligatorio.');
+      setError(locale === 'en' ? 'Room name is required.' : 'El nombre de la sala es obligatorio.');
       return;
     }
 
@@ -254,7 +266,6 @@ export default function CreateLobbyForm() {
       return;
     }
 
-    // Include any pending player currently typed in the inputs
     const finalParticipants = [...participants];
     const pendingName = gameNameInput.trim();
     const pendingTag = tagLineInput.trim().replace(/^#/, '');
@@ -290,12 +301,20 @@ export default function CreateLobbyForm() {
     }
 
     if (finalParticipants.length === 0) {
-      setError('Añade al menos 1 jugador para crear la sala.');
+      setError(
+        locale === 'en'
+          ? 'Add at least 1 player to create the room.'
+          : 'Añade al menos 1 jugador para crear la sala.',
+      );
       return;
     }
 
     if (finalParticipants.length > MAX_LOBBY_PLAYERS) {
-      setError(`El máximo permitido es de ${MAX_LOBBY_PLAYERS} jugadores.`);
+      setError(
+        locale === 'en'
+          ? `Maximum allowed is ${MAX_LOBBY_PLAYERS} players.`
+          : `El máximo permitido es de ${MAX_LOBBY_PLAYERS} jugadores.`,
+      );
       return;
     }
 
@@ -317,11 +336,13 @@ export default function CreateLobbyForm() {
         endDate: effectiveDates.endDate,
         maxPlayers: effectiveMax,
         defaultPlatform: selectedPlatform,
+        scoringMode,
+        visibility,
         players: serializedPlayers,
       });
       router.push(`/lobbies/${lobbyId}`);
     } catch (err: unknown) {
-      const message = err instanceof Error ? err.message : 'Hubo un error al crear la sala.';
+      const message = err instanceof Error ? err.message : 'Error creating room.';
       if (message.startsWith('UNAUTHORIZED')) {
         router.push('/login');
         return;
@@ -348,7 +369,7 @@ export default function CreateLobbyForm() {
           htmlFor="lobby-name"
           className="block font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200"
         >
-          Nombre de la sala
+          {t.nameLabel}
         </label>
         <input
           id="lobby-name"
@@ -356,30 +377,88 @@ export default function CreateLobbyForm() {
           type="text"
           value={name}
           onChange={(e) => setName(e.target.value)}
-          placeholder="Ej: SoloQ Split de Verano"
+          placeholder={t.namePlaceholder}
           className="w-full bg-[#0A0D13] border border-white/[0.09] hover:border-white/[0.16] focus:border-[#C89B3C]/65 rounded-sm py-2.5 px-3.5 text-sm text-white placeholder-slate-500 outline-none transition-colors"
         />
       </div>
 
-      {/* 2. Duración rápida (7d · 14d · 30d · Personalizado) */}
+      {/* 2. Criterio del #1 + Visibilidad */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 border-t border-white/[0.06] pt-5">
+        <div className="space-y-2">
+          <span className="block font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200">
+            {t.scoringLabel}
+          </span>
+          <div role="group" aria-label={t.scoringLabel} className="grid grid-cols-2 gap-1.5">
+            {(
+              [
+                { value: 'lp_delta', label: t.scoringLp },
+                { value: 'absolute_elo', label: t.scoringElo },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setScoringMode(opt.value)}
+                className={`px-2.5 py-2 rounded-sm text-xs font-semibold border transition-colors cursor-pointer ${
+                  scoringMode === opt.value
+                    ? 'bg-[#C89B3C]/15 border-[#C89B3C]/55 text-[#D4AF5A]'
+                    : 'bg-[#0A0D13] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="space-y-2">
+          <span className="block font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200">
+            {t.visibilityLabel}
+          </span>
+          <div role="group" aria-label={t.visibilityLabel} className="grid grid-cols-3 gap-1.5">
+            {(
+              [
+                { value: 'public', label: t.visPublic },
+                { value: 'unlisted', label: t.visUnlisted },
+                { value: 'private', label: t.visPrivate },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.value}
+                type="button"
+                onClick={() => setVisibility(opt.value)}
+                className={`px-2 py-2 rounded-sm text-xs font-semibold border transition-colors cursor-pointer truncate ${
+                  visibility === opt.value
+                    ? 'bg-[#C89B3C]/15 border-[#C89B3C]/55 text-[#D4AF5A]'
+                    : 'bg-[#0A0D13] border-white/[0.08] text-slate-400 hover:text-slate-200'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* 3. Duración rápida (7d · 14d · 30d · Personalizado) */}
       <div className="space-y-2.5 border-t border-white/[0.06] pt-5">
         <div className="flex items-center justify-between gap-2">
           <span className="font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200">
-            Duración
+            {t.durationLabel}
           </span>
           {durationPreset !== 'custom' && (
             <span className="text-xs text-slate-400 tabular-nums">
-              Hoy → {formatShortDateEs(effectiveDates.endDate)}
+              {t.today} → {formatShortDate(effectiveDates.endDate, locale)}
             </span>
           )}
         </div>
 
         <div
           role="group"
-          aria-label="Duración de la sala"
+          aria-label={t.durationLabel}
           className="grid grid-cols-2 sm:grid-cols-4 gap-2"
         >
-          {DURATION_PRESETS.map((preset) => {
+          {durationPresets.map((preset) => {
             const active = durationPreset === preset.value;
             return (
               <button
@@ -405,7 +484,7 @@ export default function CreateLobbyForm() {
           <div className="pt-1 space-y-2">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1.5">Inicio</label>
+                <label className="block text-[11px] text-slate-400 mb-1.5">{t.start}</label>
                 <input
                   required
                   type="date"
@@ -415,7 +494,7 @@ export default function CreateLobbyForm() {
                 />
               </div>
               <div>
-                <label className="block text-[11px] text-slate-400 mb-1.5">Fin</label>
+                <label className="block text-[11px] text-slate-400 mb-1.5">{t.end}</label>
                 <input
                   required
                   type="date"
@@ -426,13 +505,14 @@ export default function CreateLobbyForm() {
               </div>
             </div>
             <p className="text-[11px] text-slate-500">
-              Entre {MIN_LOBBY_DURATION_DAYS} y {MAX_LOBBY_DURATION_DAYS} días.
+              {MIN_LOBBY_DURATION_DAYS}–{MAX_LOBBY_DURATION_DAYS}{' '}
+              {locale === 'en' ? 'days.' : 'días.'}
             </p>
           </div>
         )}
       </div>
 
-      {/* 3. Participantes (Cabecera con Cupo 10 / 20 + Inputs separados estilo cliente LoL) */}
+      {/* 4. Participantes (Cabecera con Cupo 10 / 20 + Inputs separados estilo cliente LoL) */}
       <div className="space-y-3 border-t border-white/[0.06] pt-5">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div className="flex items-baseline gap-2.5">
@@ -440,7 +520,7 @@ export default function CreateLobbyForm() {
               htmlFor="participant-game-name"
               className="font-display font-bold uppercase tracking-[0.06em] text-sm text-slate-200"
             >
-              Participantes
+              {t.participantsLabel}
             </label>
             <span className="text-xs text-slate-400 tabular-nums">
               <strong className="text-white font-semibold">{participants.length}</strong> /{' '}
@@ -448,9 +528,8 @@ export default function CreateLobbyForm() {
             </span>
           </div>
 
-          {/* Cap Selector (10 | 20) directly in header */}
           <div className="flex items-center gap-2">
-            <span className="text-[11px] text-slate-500">Cupo máx.</span>
+            <span className="text-[11px] text-slate-500">{t.maxCap}</span>
             <div
               role="group"
               aria-label="Cupo máximo de participantes"
@@ -475,7 +554,7 @@ export default function CreateLobbyForm() {
           </div>
         </div>
 
-        {/* Split LoL-Client Row: [ Invocador ] # [ TAG ] + [ Servidor ] + [ + Añadir ] */}
+        {/* Split LoL-Client Row */}
         <div className="flex flex-col sm:flex-row gap-2">
           <div className="flex flex-1 items-center bg-[#0A0D13] border border-white/[0.09] focus-within:border-[#C89B3C]/65 rounded-sm transition-colors min-w-0">
             <input
@@ -485,8 +564,8 @@ export default function CreateLobbyForm() {
               onChange={(e) => handleGameNameChange(e.target.value)}
               onPaste={handleGameNamePaste}
               onKeyDown={handlePlayerKeyDown}
-              placeholder="Invocador"
-              aria-label="Nombre de invocador"
+              placeholder={t.summonerPlaceholder}
+              aria-label={t.summonerPlaceholder}
               className="min-w-0 flex-1 bg-transparent py-2.5 pl-3 pr-2 text-sm text-white placeholder-slate-500 outline-none"
             />
             <span
@@ -503,14 +582,13 @@ export default function CreateLobbyForm() {
               value={tagLineInput}
               onChange={(e) => setTagLineInput(e.target.value.replace(/^#/, ''))}
               onKeyDown={handlePlayerKeyDown}
-              placeholder="TAG"
-              aria-label="TAG del invocador"
+              placeholder={t.tagPlaceholder}
+              aria-label={t.tagPlaceholder}
               className="w-20 sm:w-24 shrink-0 bg-transparent py-2.5 pl-1.5 pr-3 text-sm text-white placeholder-slate-500 outline-none uppercase"
             />
           </div>
 
           <div className="flex gap-2 shrink-0">
-            {/* iOS-Safari-safe server select (zero overlapping left icon, human-friendly codes only) */}
             <div className="relative flex-1 sm:w-24 sm:flex-none">
               <select
                 aria-label="Servidor del jugador"
@@ -536,12 +614,12 @@ export default function CreateLobbyForm() {
               className="inline-flex items-center justify-center gap-1.5 bg-white/[0.07] hover:bg-white/[0.12] border border-white/[0.12] text-white text-xs font-semibold px-4 py-2.5 rounded-sm transition-colors shrink-0 cursor-pointer touch-manipulation"
             >
               <Plus className="w-3.5 h-3.5" />
-              Añadir
+              {t.add}
             </button>
           </div>
         </div>
 
-        {/* Added Participants List (mixed servers freely) */}
+        {/* Added Participants List */}
         {participants.length > 0 && (
           <div className="flex flex-wrap gap-2 pt-1">
             {participants.map((p) => (
@@ -588,11 +666,8 @@ export default function CreateLobbyForm() {
           </div>
         )}
 
-        {/* Helpful note + discrete collapsible bulk paste */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pt-0.5">
-          <p className="text-xs text-slate-500">
-            Empieza con al menos 1 jugador; podrás añadir más después y mezclar servidores libremente.
-          </p>
+          <p className="text-xs text-slate-500">{t.helperNote}</p>
 
           <button
             type="button"
@@ -600,14 +675,14 @@ export default function CreateLobbyForm() {
             className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-400 hover:text-[#D4AF5A] transition-colors self-start sm:self-auto shrink-0 cursor-pointer"
           >
             <ClipboardPaste className="w-3.5 h-3.5" />
-            {showBulkPaste ? 'Ocultar pegado múltiple' : 'Pegar varios a la vez'}
+            {showBulkPaste ? t.bulkToggleClose : t.bulkToggleOpen}
           </button>
         </div>
 
         {showBulkPaste && (
           <div className="p-3.5 bg-[#0A0D13] border border-white/[0.08] rounded-sm space-y-2.5">
             <label htmlFor="bulk-players-textarea" className="block text-xs text-slate-300">
-              Pega una lista (un jugador por línea, usando el servidor seleccionado arriba:{' '}
+              {locale === 'en' ? 'Paste one Riot ID per line (default server:' : 'Pega una lista (un jugador por línea, servidor:'}{' '}
               <strong className="text-[#D4AF5A]">{RIOT_PLATFORM_MAP[selectedPlatform].code}</strong>)
             </label>
             <textarea
@@ -627,21 +702,21 @@ export default function CreateLobbyForm() {
                 }}
                 className="px-3 py-1.5 rounded-sm text-xs text-slate-400 hover:text-slate-200 cursor-pointer"
               >
-                Cancelar
+                {t.cancel}
               </button>
               <button
                 type="button"
                 onClick={handleImportBulk}
                 className="px-3.5 py-1.5 rounded-sm bg-white/[0.08] hover:bg-white/[0.14] border border-white/[0.10] text-xs font-semibold text-white transition-colors cursor-pointer"
               >
-                Importar lista
+                {t.bulkImport}
               </button>
             </div>
           </div>
         )}
       </div>
 
-      {/* 4. Submit Action */}
+      {/* 5. Submit Action */}
       <div className="pt-4 border-t border-white/[0.06] flex justify-end">
         <button
           type="submit"
@@ -651,10 +726,10 @@ export default function CreateLobbyForm() {
           {isSubmitting ? (
             <>
               <Loader2 className="w-4 h-4 animate-spin" />
-              Creando sala...
+              {t.submitting}
             </>
           ) : (
-            'Crear sala'
+            t.submit
           )}
         </button>
       </div>

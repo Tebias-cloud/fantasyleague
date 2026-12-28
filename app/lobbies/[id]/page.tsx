@@ -1,19 +1,28 @@
 import LeaderboardTable from '@/components/LeaderboardTable';
 import LobbyPodium from '@/components/LobbyPodium';
 import LobbyViewTracker from '@/components/LobbyViewTracker';
+import PrivateLobbyGate from '@/components/PrivateLobbyGate';
 import ShareLobbyButton from '@/components/ShareLobbyButton';
 import { createClient } from '@supabase/supabase-js';
+import { cookies } from 'next/headers';
 import { notFound } from 'next/navigation';
-import { Calendar, Eye, Trophy, Users } from 'lucide-react';
+import { Calendar, Eye, Lock, Trophy, Users } from 'lucide-react';
 import LobbyAdminControls from '@/components/LobbyAdminControls';
 import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
 import { getAuthUser } from '@/lib/auth';
 import { getLatestDDragonVersion } from '@/lib/ddragon';
 import { getDemoLobbyById } from '@/lib/demo-data';
 import { hasConfiguredSupabase } from '@/lib/demo-mode';
+import { getDict } from '@/lib/i18n';
+import { getServerLocale } from '@/lib/i18n-server';
+import {
+  PRIVATE_ACCESS_COOKIE_NAME,
+  hasPrivateLobbyAccess,
+} from '@/lib/invite-access';
 import {
   formatCompactViews,
   normalizeScoringMode,
+  normalizeVisibility,
 } from '@/lib/lobby-directory';
 import { clampMaxPlayers } from '@/lib/lobby-validation';
 import { DEFAULT_RIOT_PLATFORM, normalizePlatform } from '@/lib/riot-regions';
@@ -26,7 +35,8 @@ const supabaseAnonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'placeholde
 const supabase = createClient(supabaseUrl, supabaseAnonKey);
 
 export default async function LobbyPage({ params }: { params: Promise<{ id: string }> }) {
-  const { id } = await params;
+  const [{ id }, locale] = await Promise.all([params, getServerLocale()]);
+  const t = getDict(locale).lobby;
   const demoLobby = getDemoLobbyById(id);
 
   let lobby: {
@@ -35,6 +45,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
     end_date: string;
     created_by: string | null;
     views_count?: number | null;
+    visibility?: string | null;
     invite_code?: string | null;
     invites_open?: boolean | null;
     settings?: LobbySettings | null;
@@ -70,15 +81,26 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
     notFound();
   }
 
+  const user = isDemoLobby ? null : await getAuthUser();
+  const isOwner = Boolean(!isDemoLobby && user && lobby.created_by && user.id === lobby.created_by);
+  const visibility = normalizeVisibility(lobby.visibility);
+
+  // Enforce private lobby gate (owner or visitor with sr_private_access cookie)
+  if (!isDemoLobby && visibility === 'private' && !isOwner) {
+    const cookieStore = await cookies();
+    const privateCookie = cookieStore.get(PRIVATE_ACCESS_COOKIE_NAME)?.value;
+    if (!hasPrivateLobbyAccess(privateCookie, lobby.id)) {
+      return <PrivateLobbyGate lobbyId={lobby.id} lobbyName={lobby.name} locale={locale} />;
+    }
+  }
+
   // Strictly read from Supabase cache (or built-in dataset) — zero Riot API calls on page load/reload.
-  const [user, initialPlayers, initialRefreshStatus, ddragonVersion] = await Promise.all([
-    isDemoLobby ? Promise.resolve(null) : getAuthUser(),
+  const [initialPlayers, initialRefreshStatus, ddragonVersion] = await Promise.all([
     getLobbyPlayers(id),
     getLobbyRefreshStatus(id),
     getLatestDDragonVersion(),
   ]);
 
-  const isOwner = Boolean(!isDemoLobby && user && lobby.created_by && user.id === lobby.created_by);
   const defaultPlatform = normalizePlatform(lobby.settings?.defaultPlatform, DEFAULT_RIOT_PLATFORM);
   const scoringMode = normalizeScoringMode(lobby.settings?.scoringMode);
   const maxPlayers = clampMaxPlayers(Number(lobby.settings?.maxPlayers) || 10);
@@ -103,7 +125,22 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
           <div className="space-y-2 min-w-0">
             <div className="flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.12em] text-[#D4AF5A]">
               <Trophy className="w-3.5 h-3.5" />
-              <span>{scoringMode === 'absolute_elo' ? 'Carrera por Mayor ELO' : 'Carrera por Subida de LP'}</span>
+              <span>{scoringMode === 'absolute_elo' ? t.scoringElo : t.scoringLp}</span>
+              {visibility !== 'public' && (
+                <>
+                  <span className="text-slate-600">·</span>
+                  <span className="inline-flex items-center gap-1 text-slate-400">
+                    <Lock className="w-3 h-3" />
+                    {visibility === 'private'
+                      ? locale === 'en'
+                        ? 'Private'
+                        : 'Privada'
+                      : locale === 'en'
+                        ? 'Unlisted'
+                        : 'Solo enlace'}
+                  </span>
+                </>
+              )}
             </div>
 
             <h1 className="font-display font-bold uppercase tracking-[0.03em] text-3xl sm:text-4xl leading-none text-white">
@@ -115,10 +152,13 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
                 <Calendar className="w-3.5 h-3.5 text-slate-500" />
                 {diffDays > 0 ? (
                   <>
-                    Termina en <span className="text-emerald-300 font-semibold">{diffDays} días</span>
+                    {t.endsIn}{' '}
+                    <span className="text-emerald-300 font-semibold">
+                      {diffDays} {t.days}
+                    </span>
                   </>
                 ) : (
-                  <span className="text-rose-300 font-semibold">Finalizada</span>
+                  <span className="text-rose-300 font-semibold">{t.finished}</span>
                 )}
               </span>
 
@@ -133,7 +173,9 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
               {viewsCount > 0 && (
                 <span className="inline-flex items-center gap-1.5 text-slate-400">
                   <Eye className="w-3.5 h-3.5 text-slate-500" />
-                  <span>{formatCompactViews(viewsCount)} visitas</span>
+                  <span>
+                    {formatCompactViews(viewsCount)} {t.views}
+                  </span>
                 </span>
               )}
             </div>
@@ -149,22 +191,28 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
               inviteCode={lobby.invite_code}
               invitesOpen={lobby.invites_open ?? true}
               isOwner={isOwner}
+              lang={locale}
             />
 
             <LobbyAdminControls
               lobbyId={lobby.id}
               initialName={lobby.name}
               initialEndDate={lobby.end_date}
+              initialVisibility={visibility}
+              initialScoringMode={scoringMode}
+              initialInvitesOpen={lobby.invites_open ?? true}
+              initialInviteCode={lobby.invite_code ?? null}
               isOwner={isOwner}
+              locale={locale}
             />
           </div>
         </header>
 
-        {/* Compact Visual Top 3 Podium */}
         <LobbyPodium
           players={initialPlayers}
           scoringMode={scoringMode}
           ddragonVersion={ddragonVersion}
+          lang={locale}
         />
 
         <LeaderboardTable
@@ -175,6 +223,7 @@ export default async function LobbyPage({ params }: { params: Promise<{ id: stri
           initialRefreshStatus={initialRefreshStatus}
           ddragonVersion={ddragonVersion}
           defaultPlatform={defaultPlatform}
+          locale={locale}
         />
       </div>
     </main>

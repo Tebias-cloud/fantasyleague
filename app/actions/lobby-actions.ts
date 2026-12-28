@@ -17,7 +17,10 @@ import {
   normalizeVisibility,
   sortPlayersByScoringMode,
   type LobbyDirectoryItem,
+  type LobbyScoringMode,
+  type LobbyVisibility,
 } from '@/lib/lobby-directory';
+import { generateInviteCode } from '@/lib/invite-access';
 import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
 import {
   clampMaxPlayers,
@@ -48,6 +51,8 @@ export async function createLobby(formData: {
   endDate: string;
   maxPlayers: number;
   defaultPlatform?: string;
+  scoringMode?: LobbyScoringMode;
+  visibility?: LobbyVisibility;
   players: string;
 }) {
   if (isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
@@ -69,6 +74,9 @@ export async function createLobby(formData: {
 
   const maxPlayers = clampMaxPlayers(Number(formData.maxPlayers) || 10);
   const defaultPlatform = normalizePlatform(formData.defaultPlatform, DEFAULT_RIOT_PLATFORM);
+  const scoringMode = normalizeScoringMode(formData.scoringMode);
+  const visibility = normalizeVisibility(formData.visibility);
+  const inviteCode = generateInviteCode();
 
   const parsedPlayers = parseAndValidateRiotIdList(formData.players, maxPlayers, defaultPlatform);
   if (!parsedPlayers.valid) {
@@ -105,34 +113,55 @@ export async function createLobby(formData: {
     throw new Error(`La cantidad de invocadores (${uniquePlayers.length}) supera el límite máximo de ${maxPlayers}.`);
   }
 
-  // 1. Crear el lobby
+  // 1. Crear el lobby (con fallback 42703 si aún no se aplicó 008_invites_and_visibility.sql)
   const nowIso = new Date().toISOString();
+  const basePayload = {
+    name: trimmedName,
+    start_date: durationCheck.startDate.toISOString(),
+    end_date: durationCheck.endDate.toISOString(),
+    settings: {
+      maxPlayers,
+      defaultPlatform,
+      scoringMode,
+      refreshCooldownMinutes: DEFAULT_FREE_COOLDOWN_MINUTES,
+      lastRefreshedAt: nowIso,
+    },
+    active: true,
+    created_by: user.id,
+  };
+
+  let lobbyId: string | null = null;
   const { data: lobbyData, error: lobbyError } = await supabaseAdmin
     .from('lobbies')
     .insert([
       {
-        name: trimmedName,
-        start_date: durationCheck.startDate.toISOString(),
-        end_date: durationCheck.endDate.toISOString(),
-        settings: {
-          maxPlayers,
-          defaultPlatform,
-          refreshCooldownMinutes: DEFAULT_FREE_COOLDOWN_MINUTES,
-          lastRefreshedAt: nowIso,
-        },
-        active: true,
-        created_by: user.id,
+        ...basePayload,
+        visibility,
+        invite_code: inviteCode,
+        invites_open: true,
       },
     ])
     .select('id')
     .single();
 
-  if (lobbyError || !lobbyData) {
+  if (lobbyError && lobbyError.code === '42703') {
+    const { data: legacyLobbyData, error: legacyLobbyError } = await supabaseAdmin
+      .from('lobbies')
+      .insert([basePayload])
+      .select('id')
+      .single();
+
+    if (legacyLobbyError || !legacyLobbyData) {
+      console.error('Error creating lobby (legacy fallback):', legacyLobbyError);
+      throw new Error('No se pudo crear la sala.');
+    }
+    lobbyId = legacyLobbyData.id;
+  } else if (lobbyError || !lobbyData) {
     console.error('Error creating lobby:', lobbyError);
     throw new Error('No se pudo crear la sala.');
+  } else {
+    lobbyId = lobbyData.id;
   }
-
-  const lobbyId = lobbyData.id;
 
   // 2. Persistir jugadores validados (con platform), baseline y primer snapshot
   for (const riotData of uniquePlayers) {
@@ -335,7 +364,8 @@ export async function getLobbyPlayers(lobbyId: string) {
   const { data, error } = await supabaseAdmin
     .from('lobby_players')
     .select(withJoinedAtSelect)
-    .eq('lobby_id', lobbyId);
+    .eq('lobby_id', lobbyId)
+    .eq('active', true);
 
   if (error && error.code === '42703') {
     const { data: legacyData, error: legacyError } = await supabaseAdmin
@@ -577,7 +607,8 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
 
   const { data: withViews, error: viewsError } = await supabaseAdmin
     .from('lobbies')
-    .select('id, name, start_date, end_date, active, views_count, settings')
+    .select('id, name, start_date, end_date, active, views_count, visibility, settings')
+    .eq('visibility', 'public')
     .order('views_count', { ascending: false })
     .order('start_date', { ascending: false })
     .limit(limit);
@@ -641,7 +672,8 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
   const { data: rowsData, error: rowsError } = await supabaseAdmin
     .from('lobby_players')
     .select(selectWithPlatform)
-    .in('lobby_id', lobbyIds);
+    .in('lobby_id', lobbyIds)
+    .eq('active', true);
 
   if (rowsError && rowsError.code === '42703') {
     const { data: legacyRows } = await supabaseAdmin
@@ -757,7 +789,16 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
   });
 }
 
-export async function updateLobby(id: string, data: { name?: string; end_date?: string }) {
+export async function updateLobby(
+  id: string,
+  data: {
+    name?: string;
+    end_date?: string;
+    visibility?: LobbyVisibility;
+    scoringMode?: LobbyScoringMode;
+    invites_open?: boolean;
+  },
+) {
   try {
     if (isDemoLobbyId(id) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
       return { error: 'Las salas de demostración son de solo lectura.' };
@@ -767,7 +808,7 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
 
     const { data: lobby, error: fetchError } = await supabaseAdmin
       .from('lobbies')
-      .select('created_by, start_date')
+      .select('created_by, start_date, settings')
       .eq('id', id)
       .single();
 
@@ -779,13 +820,18 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
       return { error: 'No tienes permisos para modificar esta sala.' };
     }
 
-    const updates: { name?: string; end_date?: string } = {};
+    const baseUpdates: {
+      name?: string;
+      end_date?: string;
+      settings?: LobbySettings;
+    } = {};
+
     if (typeof data.name === 'string') {
       const trimmed = data.name.trim();
       if (!trimmed) {
         return { error: 'El nombre de la sala no puede estar vacío.' };
       }
-      updates.name = trimmed;
+      baseUpdates.name = trimmed;
     }
 
     if (data.end_date) {
@@ -793,13 +839,43 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
       if (!durationCheck.valid) {
         return { error: durationCheck.error };
       }
-      updates.end_date = durationCheck.endDate.toISOString();
+      baseUpdates.end_date = durationCheck.endDate.toISOString();
+    }
+
+    if (data.scoringMode) {
+      const currentSettings = ((lobby.settings as LobbySettings | null) || {});
+      baseUpdates.settings = {
+        ...currentSettings,
+        scoringMode: normalizeScoringMode(data.scoringMode),
+      };
+    }
+
+    const fullUpdates: Record<string, unknown> = { ...baseUpdates };
+    if (data.visibility) {
+      fullUpdates.visibility = normalizeVisibility(data.visibility);
+    }
+    if (typeof data.invites_open === 'boolean') {
+      fullUpdates.invites_open = data.invites_open;
     }
 
     const { error } = await supabaseAdmin
       .from('lobbies')
-      .update(updates)
+      .update(fullUpdates)
       .eq('id', id);
+
+    if (error && error.code === '42703') {
+      if (Object.keys(baseUpdates).length > 0) {
+        const { error: legacyErr } = await supabaseAdmin
+          .from('lobbies')
+          .update(baseUpdates)
+          .eq('id', id);
+        if (legacyErr) {
+          console.error('Error updating lobby (legacy fallback):', legacyErr);
+          return { error: 'Ocurrió un error al actualizar la sala.' };
+        }
+      }
+      return { success: true };
+    }
 
     if (error) {
       console.error('Error updating lobby:', error);
@@ -814,6 +890,103 @@ export async function updateLobby(id: string, data: { name?: string; end_date?: 
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
     console.error('Error in updateLobby:', errMsg);
     return { error: 'Ocurrió un error al actualizar la sala.' };
+  }
+}
+
+export async function regenerateInviteCode(lobbyId: string) {
+  try {
+    if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
+    const user = await requireAuth();
+    const { data: lobby, error: fetchError } = await supabaseAdmin
+      .from('lobbies')
+      .select('created_by')
+      .eq('id', lobbyId)
+      .single();
+
+    if (fetchError || !lobby) return { error: 'Sala no encontrada.' };
+    if (!lobby.created_by || lobby.created_by !== user.id) {
+      return { error: 'No tienes permisos para modificar esta sala.' };
+    }
+
+    const nextCode = generateInviteCode();
+    const { error } = await supabaseAdmin
+      .from('lobbies')
+      .update({ invite_code: nextCode })
+      .eq('id', lobbyId);
+
+    if (error) {
+      if (error.code === '42703') {
+        return { error: 'Aplica la migración 008 en Supabase para activar enlaces de invitación.' };
+      }
+      console.error('Error regenerating invite code:', error);
+      return { error: 'No se pudo regenerar el código de invitación.' };
+    }
+
+    return { success: true, inviteCode: nextCode };
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message.startsWith('UNAUTHORIZED')) {
+      return { error: 'Debes iniciar sesión para modificar esta sala.' };
+    }
+    return { error: 'Ocurrió un error al regenerar el código.' };
+  }
+}
+
+/**
+ * Owner-only soft removal: sets lobby_players.active = false and left_at = now()
+ * so rejoining later preserves the player's original start_absolute_lp baseline.
+ */
+export async function removePlayerFromLobby(lobbyId: string, playerPuuid: string) {
+  try {
+    if (isDemoLobbyId(lobbyId) || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura.' };
+    }
+
+    const user = await requireAuth();
+
+    const { data: lobby, error: fetchError } = await supabaseAdmin
+      .from('lobbies')
+      .select('created_by')
+      .eq('id', lobbyId)
+      .single();
+
+    if (fetchError || !lobby) return { error: 'Sala no encontrada.' };
+    if (!lobby.created_by || lobby.created_by !== user.id) {
+      return { error: 'Solo el creador puede retirar jugadores de la sala.' };
+    }
+
+    const { error: softErr } = await supabaseAdmin
+      .from('lobby_players')
+      .update({ active: false, left_at: new Date().toISOString() })
+      .eq('lobby_id', lobbyId)
+      .eq('player_puuid', playerPuuid);
+
+    if (softErr && softErr.code === '42703') {
+      const { error: hardErr } = await supabaseAdmin
+        .from('lobby_players')
+        .delete()
+        .eq('lobby_id', lobbyId)
+        .eq('player_puuid', playerPuuid);
+      if (hardErr) {
+        console.error('Error deleting player (legacy fallback):', hardErr);
+        return { error: 'No se pudo retirar al jugador.' };
+      }
+      return { success: true };
+    }
+
+    if (softErr) {
+      console.error('Error soft-removing player:', softErr);
+      return { error: 'No se pudo retirar al jugador.' };
+    }
+
+    return { success: true };
+  } catch (error: unknown) {
+    if (error instanceof Error && error.message.startsWith('UNAUTHORIZED')) {
+      return { error: 'Debes iniciar sesión para modificar esta sala.' };
+    }
+    return { error: 'Ocurrió un error al retirar al jugador.' };
   }
 }
 

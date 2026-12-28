@@ -22,9 +22,11 @@ import {
   TrendingUp,
   TrendingDown,
   ChevronDown,
+  UserMinus,
 } from 'lucide-react';
 import { addPlayerToLobby, refreshLobbyPlayers, getPlayerMatchesAction } from '@/app/actions/riot-actions';
-import { getLobbyPlayers, getLobbyRefreshStatus } from '@/app/actions/lobby-actions';
+import { getLobbyPlayers, getLobbyRefreshStatus, removePlayerFromLobby } from '@/app/actions/lobby-actions';
+import { getDict, type Locale } from '@/lib/i18n';
 import type { MatchInfo, ParticipantMatchInfo } from '@/lib/riot-api';
 import {
   formatCooldownPolicyEs,
@@ -120,6 +122,7 @@ interface LeaderboardTableProps {
   initialRefreshStatus?: RefreshCooldownStatus;
   ddragonVersion?: string;
   defaultPlatform?: RiotPlatform;
+  locale?: Locale;
 }
 
 type StatusBadgeType = 'streak' | 'cold' | 'climbing' | 'falling';
@@ -152,7 +155,10 @@ export default function LeaderboardTable({
   initialRefreshStatus,
   ddragonVersion = FALLBACK_DDRAGON_VERSION,
   defaultPlatform = DEFAULT_RIOT_PLATFORM,
+  locale = 'es',
 }: LeaderboardTableProps) {
+  const t = getDict(locale).lobby;
+  const [removingPuuid, setRemovingPuuid] = useState<string | null>(null);
   const [players, setPlayers] = useState<LeaderboardPlayer[]>(() => initialPlayers ?? []);
   const [expandedPlayer, setExpandedPlayer] = useState<string | null>(null);
   const [refreshStatus, setRefreshStatus] = useState<RefreshCooldownStatus | null>(
@@ -306,6 +312,29 @@ export default function LeaderboardTable({
       setError('Error inesperado al añadir jugador.');
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const handleRemovePlayer = async (
+    e: React.MouseEvent,
+    puuid: string,
+  ) => {
+    e.stopPropagation();
+    if (!window.confirm(t.removePlayerConfirm)) return;
+    setError(null);
+    setRemovingPuuid(puuid);
+    try {
+      const res = await removePlayerFromLobby(lobbyId, puuid);
+      if (res.error) {
+        setError(res.error);
+      } else {
+        setPlayers((prev) => prev.filter((p) => p.puuid !== puuid));
+        if (expandedPlayer === puuid) setExpandedPlayer(null);
+      }
+    } catch {
+      setError('Error al retirar al jugador.');
+    } finally {
+      setRemovingPuuid(null);
     }
   };
 
@@ -468,10 +497,10 @@ export default function LeaderboardTable({
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div className="space-y-1.5">
             <h2 className="font-display font-bold uppercase tracking-[0.04em] text-2xl sm:text-3xl leading-none text-white">
-              Ranking General
+              {t.rankingTitle}
             </h2>
             <p className="text-xs sm:text-sm text-slate-400">
-              Clasificación en caché · Haz clic en cualquier invocador para ver historial y gráfico individual de LP.
+              {t.rankingSubtitle}
             </p>
             <div className="pt-0.5 flex flex-wrap items-center gap-3 text-xs text-slate-400 tabular-nums">
               <span className="inline-flex items-center gap-1.5 text-slate-300">
@@ -482,7 +511,7 @@ export default function LeaderboardTable({
                 <>
                   <span className="text-slate-700">·</span>
                   <span className="text-slate-400">
-                    Cooldown:{' '}
+                    {t.cooldownLabel}{' '}
                     <strong className="text-slate-200 font-semibold">
                       {formatCooldownPolicyEs(refreshStatus.cooldownMinutes)}
                     </strong>
@@ -527,7 +556,7 @@ export default function LeaderboardTable({
 
         {/* Global Chart */}
         {sortedPlayers.length > 0 && (
-          <GlobalChart players={sortedPlayers} ddragonVersion={ddragonVersion} />
+          <GlobalChart players={sortedPlayers} ddragonVersion={ddragonVersion} locale={locale} />
         )}
 
         {/* Leaderboard Rows */}
@@ -708,14 +737,30 @@ export default function LeaderboardTable({
                       </div>
                     </div>
 
-                    {/* Winrate + Expand Chevron */}
-                    <div className="flex items-center gap-3 border-l border-white/[0.06] pl-3 md:pl-4 shrink-0">
+                    {/* Winrate + Owner Remove + Expand Chevron */}
+                    <div className="flex items-center gap-2 sm:gap-3 border-l border-white/[0.06] pl-3 md:pl-4 shrink-0">
                       <div className="text-right tabular-nums w-14">
                         <span className="block font-semibold text-base md:text-lg text-slate-100">
                           {player.winrate}%
                         </span>
                         <span className="block text-[11px] text-slate-500">Winrate</span>
                       </div>
+                      {isOwner && (
+                        <button
+                          type="button"
+                          disabled={removingPuuid === player.puuid}
+                          onClick={(e) => handleRemovePlayer(e, player.puuid)}
+                          title={locale === 'en' ? 'Remove player from room' : 'Retirar jugador de la sala'}
+                          aria-label={locale === 'en' ? `Remove ${player.game_name}` : `Retirar a ${player.game_name}`}
+                          className="p-1.5 rounded-sm text-slate-500 hover:text-rose-300 hover:bg-rose-500/10 transition-colors cursor-pointer disabled:opacity-40"
+                        >
+                          {removingPuuid === player.puuid ? (
+                            <Loader2 className="w-4 h-4 animate-spin" />
+                          ) : (
+                            <UserMinus className="w-4 h-4" />
+                          )}
+                        </button>
+                      )}
                       <ChevronDown
                         className={`w-4 h-4 text-slate-500 transition-transform duration-200 ${
                           isExpanded ? 'rotate-180 text-[#D4AF5A]' : ''

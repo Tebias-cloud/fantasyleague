@@ -39,7 +39,7 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 
 > **SoloQ Race** is a 100% free, community-focused web application for League of Legends players who want to organize friendly SoloQ LP climbing challenges with their friends.
 >
-> A lobby creator sets a challenge name, duration (7 to 90 days via quick presets or custom dates), max player limit, and a list of public Riot IDs (`GameName#TAG`) with each account's explicitly selected server (Unranked and Ranked accounts can compete together). SoloQ Race records each participant's baseline SoloQ rank on join and tracks their League Points (LP) delta, net Win/Loss balance, rank tier progression, and recent match summaries over the duration of the challenge.
+> A lobby creator sets a challenge name, scoring rule (**Most LP Gained** or **Highest ELO**), visibility (**Public**, **Unlisted link**, or **Private**), duration (7 to 90 days via quick presets or custom dates), max player cap (10 or 20), and initial public Riot IDs (`GameName#TAG`) with each account's explicitly selected server (Unranked and Ranked accounts can compete together). Friends can also self-register via a creator-controlled invite link (`/join/[code]`) protected by IP rate limiting, slot limits, and an owner pause/regenerate toggle. SoloQ Race records each participant's baseline SoloQ rank on join (preserved on rejoin if soft-removed) and tracks their League Points (LP) delta, net Win/Loss balance, rank tier progression, and recent match summaries over the duration of the challenge.
 >
 > All leaderboards, interactive multi-view progression charts (**LP Ganados / Delta**, **Balance W/L**, and **ELO Real** with smart gap compression), and expandable player statistics are publicly browsable without requiring login. Passwordless Magic Link authentication (via Supabase Auth) is only required to create or manage a lobby so that write operations and Riot API refresh triggers remain restricted exclusively to authenticated lobby owners.
 >
@@ -126,11 +126,11 @@ Before clicking **Submit** on https://developer.riotgames.com/:
 
 ## 6. Reviewer Walkthrough (Optional "Additional Notes" Field)
 
-> Note: The initial MVP UI is in Spanish (targeting LATAM players first, with an English toggle planned next); exact UI labels are quoted below.
+> Note: SoloQ Race includes a bilingual **EN / ES** interface with automatic `Accept-Language` detection (English-locale reviewers automatically see English) plus a manual `ES | EN` toggle in the top bar.
 >
 > **How to test without creating an account:**
-> 1. Visit the homepage (`/`) — public rooms are immediately browsable with live search (by room name or participant Riot ID) and sorting (**Más visitadas**, **Más recientes**, **Más jugadores**). Click **"SoloQ Challenge 2026"** (or go directly to `/lobbies/demo-soloq-challenge`).
-> 2. Inspect the **Progreso** chart with its fixed top readout bar and vertical crosshair, and switch between its 3 views: **LP Ganados**, **Balance W/L** (showing net wins minus losses and staggered join dates starting cleanly at `0`), and **ELO Real** (smart compressed scale for wide tier spreads). Toggle individual player chips or switch between **Top 4** and **Todos**.
-> 3. Check the cached refresh indicator (*"Última actualización hace X min"* and room cooldown policy).
+> 1. Visit the homepage (`/`) — view the live **Featured Race** podium, **Top Climbers**, instant search (by room name or participant Riot ID), and sorting (**Most visited**, **Newest**, **Most players**). Click **"SoloQ Challenge 2026"** (or go directly to `/lobbies/demo-soloq-challenge`).
+> 2. Inspect the Top 3 Podium, 1-click **Share / Discord** summary buttons, and the **Progress** chart with its fixed top readout bar and vertical crosshair across its 3 views (**LP Gained**, **W/L Net**, **Real ELO**).
+> 3. Check the cached refresh indicator and room cooldown policy.
 > 4. Click any summoner row in the leaderboard to expand their **individual LP progression chart**, average KDA/CS stats, and **5 recent matches** (champions, items, and 5v5 team rosters).
-> 5. Browse `/lobbies`, `/lobbies/new`, `/terms`, `/privacy`, and `/riot.txt` — all accessible without login or Magic Link barriers (while write actions require Magic Link authentication).
+> 5. Test `/lobbies`, `/lobbies/new`, `/join/soloq26x`, `/terms`, `/privacy`, and `/riot.txt` — all accessible without login or Magic Link barriers (while write actions require Magic Link authentication or an active creator invite code).

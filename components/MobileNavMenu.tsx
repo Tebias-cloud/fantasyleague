@@ -6,9 +6,11 @@ import Link from 'next/link';
 import { usePathname } from 'next/navigation';
 import { Menu, X, Trophy, LogIn, LogOut, User, ArrowRight, Plus } from 'lucide-react';
 import { signOut } from '@/app/actions/auth-actions';
+import { getDict, type Locale } from '@/lib/i18n';
 
 interface MobileNavMenuProps {
   userEmail: string | null;
+  locale?: Locale;
 }
 
 const emptySubscribe = () => () => {};
@@ -17,11 +19,12 @@ const emptySubscribe = () => () => {};
  * Full-screen mobile navigation rendered via `createPortal(..., document.body)` so it
  * escapes `<header className="... backdrop-blur-md">`'s CSS fixed containing block.
  */
-export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
+export default function MobileNavMenu({ userEmail, locale = 'es' }: MobileNavMenuProps) {
   const [isOpen, setIsOpen] = useState(false);
   const [openedPathname, setOpenedPathname] = useState<string | null>(null);
   const pathname = usePathname();
   const isClient = useSyncExternalStore(emptySubscribe, () => true, () => false);
+  const t = getDict(locale).nav;
 
   const isMenuVisible = isOpen && openedPathname === pathname;
 
@@ -60,7 +63,7 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
             id="mobile-fullscreen-nav"
             role="dialog"
             aria-modal="true"
-            aria-label="Menú de navegación"
+            aria-label={t.openMenu}
             onClick={(e) => {
               if (e.target === e.currentTarget) {
                 closeMenu();
@@ -69,13 +72,8 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
             className="fixed inset-0 z-[100] h-dvh w-screen bg-[#090B10]/[0.98] backdrop-blur-md overflow-y-auto md:hidden"
           >
             <div className="min-h-dvh flex flex-col justify-between px-4 py-2 max-w-lg mx-auto">
-              {/* Top bar aligned with Navbar height */}
               <div className="h-12 flex items-center justify-between border-b border-white/[0.08]">
-                <Link
-                  href="/"
-                  onClick={closeMenu}
-                  className="inline-flex items-center gap-2"
-                >
+                <Link href="/" onClick={closeMenu} className="inline-flex items-center gap-2">
                   <Trophy className="w-[18px] h-[18px] text-[#D4AF5A]" />
                   <span className="font-display font-bold uppercase tracking-[0.07em] text-xl leading-none text-white">
                     SoloQ <span className="text-[#D4AF5A]">Race</span>
@@ -85,14 +83,13 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                 <button
                   type="button"
                   onClick={closeMenu}
-                  aria-label="Cerrar menú de navegación"
+                  aria-label={t.closeMenu}
                   className="inline-flex items-center justify-center w-11 h-11 -mr-2 rounded-sm text-slate-200 hover:text-white hover:bg-white/[0.06] active:bg-white/[0.10] transition-colors cursor-pointer touch-manipulation"
                 >
                   <X className="w-6 h-6" />
                 </button>
               </div>
 
-              {/* Clean Non-Redundant Navigation */}
               <nav aria-label="Navegación móvil" className="py-5 space-y-3 flex-1">
                 <Link
                   href="/lobbies/new"
@@ -100,7 +97,7 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                   className="flex items-center justify-center gap-2 px-4 py-3 rounded-sm bg-[#C89B3C] hover:bg-[#D6AA4B] text-[#090B10] font-display font-bold uppercase tracking-[0.07em] text-base transition-colors"
                 >
                   <Plus className="w-4 h-4 stroke-[2.5]" />
-                  Crear sala
+                  {t.create}
                 </Link>
 
                 <div className="border-y border-white/[0.07]">
@@ -109,13 +106,12 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                     onClick={closeMenu}
                     className="flex items-center justify-between py-3.5 px-1 text-base font-medium text-slate-100 hover:text-[#D4AF5A] transition-colors"
                   >
-                    <span>Explorar</span>
+                    <span>{t.explore}</span>
                     <ArrowRight className="w-4 h-4 text-slate-500" />
                   </Link>
                 </div>
               </nav>
 
-              {/* Auth + Discreet Legal Links at Footer */}
               <div className="pt-4 pb-4 border-t border-white/[0.08] space-y-4">
                 {userEmail ? (
                   <div className="space-y-2.5">
@@ -129,7 +125,7 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                         className="w-full inline-flex items-center justify-center gap-2 bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.10] text-slate-200 font-medium text-sm py-3 px-4 rounded-sm transition-colors cursor-pointer touch-manipulation"
                       >
                         <LogOut className="w-4 h-4" />
-                        Cerrar sesión
+                        {t.signOutFull}
                       </button>
                     </form>
                   </div>
@@ -140,24 +136,16 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
                     className="w-full inline-flex items-center justify-center gap-2 bg-white/[0.05] hover:bg-white/[0.10] border border-white/[0.10] text-slate-100 font-semibold text-sm py-3 px-4 rounded-sm transition-colors"
                   >
                     <LogIn className="w-4 h-4" />
-                    Entrar
+                    {t.signIn}
                   </Link>
                 )}
 
                 <div className="flex items-center justify-center gap-3 text-[11px] text-slate-500">
-                  <Link
-                    href="/terms"
-                    onClick={closeMenu}
-                    className="hover:text-[#D4AF5A] transition-colors py-1"
-                  >
+                  <Link href="/terms" onClick={closeMenu} className="hover:text-[#D4AF5A] transition-colors py-1">
                     Terms of Service
                   </Link>
                   <span className="text-slate-700">·</span>
-                  <Link
-                    href="/privacy"
-                    onClick={closeMenu}
-                    className="hover:text-[#D4AF5A] transition-colors py-1"
-                  >
+                  <Link href="/privacy" onClick={closeMenu} className="hover:text-[#D4AF5A] transition-colors py-1">
                     Privacy Policy
                   </Link>
                 </div>
@@ -173,7 +161,7 @@ export default function MobileNavMenu({ userEmail }: MobileNavMenuProps) {
       <button
         type="button"
         onClick={openMenu}
-        aria-label="Abrir menú de navegación"
+        aria-label={t.openMenu}
         aria-expanded={isMenuVisible}
         aria-controls="mobile-fullscreen-nav"
         className="md:hidden inline-flex items-center justify-center w-11 h-11 -mr-2 rounded-sm text-slate-200 hover:text-white hover:bg-white/[0.06] active:bg-white/[0.10] transition-colors cursor-pointer touch-manipulation"

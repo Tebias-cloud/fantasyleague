@@ -2,15 +2,16 @@ import Link from 'next/link';
 import { LogIn, LogOut, User } from 'lucide-react';
 import { signOut } from '@/app/actions/auth-actions';
 import type { AuthUser } from '@/lib/auth';
+import { getDict, type Locale } from '@/lib/i18n';
 
 interface AuthHeaderProps {
   user: AuthUser | null;
+  locale?: Locale;
 }
 
-/**
- * Inline auth controls rendered inside the unified Navbar (desktop).
- */
-export default function AuthHeader({ user }: AuthHeaderProps) {
+export default function AuthHeader({ user, locale = 'es' }: AuthHeaderProps) {
+  const t = getDict(locale).nav;
+
   if (user) {
     return (
       <div className="flex items-center gap-2">
@@ -23,11 +24,11 @@ export default function AuthHeader({ user }: AuthHeaderProps) {
         <form action={signOut}>
           <button
             type="submit"
-            title="Cerrar sesión"
+            title={t.signOutFull}
             className="flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] hover:border-white/[0.16] text-slate-300 hover:text-white rounded-sm px-2.5 py-1.5 transition-colors text-xs font-medium cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            Salir
+            {t.signOut}
           </button>
         </form>
       </div>
@@ -40,7 +41,7 @@ export default function AuthHeader({ user }: AuthHeaderProps) {
       className="flex items-center gap-1.5 bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.09] hover:border-[#C89B3C]/45 text-slate-200 hover:text-[#D4AF5A] rounded-sm px-3 py-1.5 transition-colors text-xs font-medium"
     >
       <LogIn className="w-3.5 h-3.5" />
-      Entrar
+      {t.signIn}
     </Link>
   );
 }

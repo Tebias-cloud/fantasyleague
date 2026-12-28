@@ -1,6 +1,7 @@
 'use server';
 
 import { createClient } from '@supabase/supabase-js';
+import { cookies, headers } from 'next/headers';
 import {
   getPlayerFullData,
   getPlayerRecentMatchesWithMeta,
@@ -8,8 +9,16 @@ import {
   RiotApiError,
 } from '@/lib/riot-api';
 import { requireAuth } from '@/lib/auth';
-import { isDemoLobbyId } from '@/lib/demo-data';
+import { getDemoLobbyByInviteCode, isDemoLobbyId } from '@/lib/demo-data';
 import { hasConfiguredSupabaseAdmin, isExplicitDemoMode } from '@/lib/demo-mode';
+import {
+  PRIVATE_ACCESS_COOKIE_NAME,
+  PRIVATE_ACCESS_MAX_AGE_SECONDS,
+  appendPrivateLobbyAccess,
+  evaluateJoinRateLimit,
+  normalizeInviteCode,
+} from '@/lib/invite-access';
+import { clampMaxPlayers } from '@/lib/lobby-validation';
 import {
   evaluateRefreshCooldown,
   formatCooldownPolicyEs,
@@ -76,14 +85,24 @@ export async function addPlayerToLobby(
 
     const settings = (lobby.settings || {}) as LobbySettings;
 
-    // 2. Validate maxPlayers setting if configured
+    // 2. Validate maxPlayers setting if configured (counting active players)
     if (typeof settings.maxPlayers === 'number' && settings.maxPlayers > 0) {
       const { count, error: countError } = await supabaseAdmin
         .from('lobby_players')
         .select('*', { count: 'exact', head: true })
-        .eq('lobby_id', lobbyId);
+        .eq('lobby_id', lobbyId)
+        .eq('active', true);
 
-      if (!countError && typeof count === 'number' && count >= settings.maxPlayers) {
+      let activeCount = count;
+      if (countError && countError.code === '42703') {
+        const { count: legacyCount } = await supabaseAdmin
+          .from('lobby_players')
+          .select('*', { count: 'exact', head: true })
+          .eq('lobby_id', lobbyId);
+        activeCount = legacyCount;
+      }
+
+      if (typeof activeCount === 'number' && activeCount >= settings.maxPlayers) {
         return { error: `La sala ha alcanzado el límite máximo de ${settings.maxPlayers} jugadores.` };
       }
     }
@@ -122,22 +141,41 @@ export async function addPlayerToLobby(
       }
     }
 
-    // 6. Insert en public.lobby_players
-    const { error: lobbyPlayersError } = await supabaseAdmin
+    // 5. Check existing participation (reactivate preserving baseline if previously soft-removed)
+    const { data: existingRow, error: existingErr } = await supabaseAdmin
       .from('lobby_players')
-      .insert([{
-        lobby_id: lobbyId,
-        player_puuid: player.puuid,
-        start_absolute_lp: player.current_absolute_lp,
-        start_wins: player.wins,
-        start_losses: player.losses,
-      }]);
+      .select('active')
+      .eq('lobby_id', lobbyId)
+      .eq('player_puuid', player.puuid)
+      .maybeSingle();
 
-    if (lobbyPlayersError) {
-      if (lobbyPlayersError.code === '23505') {
+    if (!existingErr && existingRow) {
+      if (existingRow.active !== false) {
         return { error: 'El jugador ya está en esta sala.' };
       }
-      throw lobbyPlayersError;
+      const { error: reactivateErr } = await supabaseAdmin
+        .from('lobby_players')
+        .update({ active: true, left_at: null })
+        .eq('lobby_id', lobbyId)
+        .eq('player_puuid', player.puuid);
+      if (reactivateErr) throw reactivateErr;
+    } else {
+      const { error: lobbyPlayersError } = await supabaseAdmin
+        .from('lobby_players')
+        .insert([{
+          lobby_id: lobbyId,
+          player_puuid: player.puuid,
+          start_absolute_lp: player.current_absolute_lp,
+          start_wins: player.wins,
+          start_losses: player.losses,
+        }]);
+
+      if (lobbyPlayersError) {
+        if (lobbyPlayersError.code === '23505') {
+          return { error: 'El jugador ya está en esta sala.' };
+        }
+        throw lobbyPlayersError;
+      }
     }
 
     // 7. Insert primer snapshot en public.player_snapshots
@@ -169,6 +207,202 @@ export async function addPlayerToLobby(
     const errMsg = error instanceof Error ? error.message : 'Error desconocido';
     console.error('Error al añadir jugador:', errMsg);
     return { error: 'Ocurrió un error al añadir al jugador.' };
+  }
+}
+
+/**
+ * Open invite-link join flow (`/join/[code]`) — no Magic Link required for friends.
+ * Protected by per-IP sliding-window rate limit, owner `invites_open` toggle, and `maxPlayers` cap.
+ */
+export async function joinLobbyByCode(
+  rawCode: string,
+  gameName: string,
+  tagLine: string,
+  platform?: string | null,
+): Promise<{ success?: boolean; lobbyId?: string; error?: string }> {
+  try {
+    const code = normalizeInviteCode(rawCode);
+    if (!code || code.length < 4) {
+      return { error: 'Código de invitación inválido.' };
+    }
+
+    const demoLobby = getDemoLobbyByInviteCode(code);
+    if (demoLobby || isExplicitDemoMode() || !hasConfiguredSupabaseAdmin()) {
+      return { error: 'Las salas de demostración son de solo lectura. Puedes ver el marcador completo.' };
+    }
+
+    const headerStore = await headers();
+    const forwardedFor = headerStore.get('x-forwarded-for') || headerStore.get('x-real-ip') || 'unknown';
+    const clientIp = forwardedFor.split(',')[0]?.trim() || 'unknown';
+
+    const rl = evaluateJoinRateLimit(`join:${clientIp}`);
+    if (!rl.allowed) {
+      return {
+        error: `Demasiados intentos seguidos. Espera ${Math.ceil(rl.retryAfterSeconds / 60)} min e inténtalo de nuevo.`,
+      };
+    }
+
+    const trimmedGameName = (gameName || '').trim();
+    const trimmedTagLine = (tagLine || '').trim().replace(/^#/, '');
+
+    if (!trimmedGameName || !trimmedTagLine) {
+      return { error: 'Completa tu nombre de invocador y TAG.' };
+    }
+    if (trimmedGameName.length > 24 || trimmedTagLine.length > 8) {
+      return { error: 'Formato de Riot ID inválido.' };
+    }
+
+    const { data: lobby, error: lobbyError } = await supabaseAdmin
+      .from('lobbies')
+      .select('id, end_date, settings, visibility, invites_open')
+      .eq('invite_code', code)
+      .maybeSingle();
+
+    if (lobbyError && lobbyError.code === '42703') {
+      return { error: 'Aplica la migración 008 en Supabase para activar enlaces de invitación.' };
+    }
+
+    if (lobbyError || !lobby) {
+      return { error: 'Enlace de invitación no válido o expirado.' };
+    }
+
+    if (lobby.invites_open === false) {
+      return { error: 'El creador pausó temporalmente las inscripciones en esta sala.' };
+    }
+
+    if (new Date(lobby.end_date).getTime() <= Date.now()) {
+      return { error: 'Esta carrera ya ha finalizado.' };
+    }
+
+    const settings = (lobby.settings || {}) as LobbySettings;
+    const maxPlayers = clampMaxPlayers(Number(settings.maxPlayers) || 10);
+
+    const { count, error: countError } = await supabaseAdmin
+      .from('lobby_players')
+      .select('*', { count: 'exact', head: true })
+      .eq('lobby_id', lobby.id)
+      .eq('active', true);
+
+    let activeCount = count ?? 0;
+    if (countError && countError.code === '42703') {
+      const { count: legacyCount } = await supabaseAdmin
+        .from('lobby_players')
+        .select('*', { count: 'exact', head: true })
+        .eq('lobby_id', lobby.id);
+      activeCount = legacyCount ?? 0;
+    }
+
+    if (activeCount >= maxPlayers) {
+      return { error: `La sala alcanzó su límite máximo de ${maxPlayers} jugadores.` };
+    }
+
+    const resolvedPlatform = normalizePlatform(
+      platform ?? settings.defaultPlatform,
+      DEFAULT_RIOT_PLATFORM,
+    );
+    const player = await getPlayerFullData(trimmedGameName, trimmedTagLine, resolvedPlatform);
+
+    // Upsert players with platform fallback
+    const { error: playersError } = await supabaseAdmin
+      .from('players')
+      .upsert([{
+        puuid: player.puuid,
+        game_name: player.game_name,
+        tag_line: player.tag_line,
+        profile_icon_id: player.profile_icon_id,
+        platform: player.platform,
+      }]);
+
+    if (playersError) {
+      if (playersError.code === '42703') {
+        await supabaseAdmin
+          .from('players')
+          .upsert([{
+            puuid: player.puuid,
+            game_name: player.game_name,
+            tag_line: player.tag_line,
+            profile_icon_id: player.profile_icon_id,
+          }]);
+      } else {
+        throw playersError;
+      }
+    }
+
+    // Check existing row (prevent baseline reset exploit on rejoin)
+    const { data: existingRow, error: existingErr } = await supabaseAdmin
+      .from('lobby_players')
+      .select('active')
+      .eq('lobby_id', lobby.id)
+      .eq('player_puuid', player.puuid)
+      .maybeSingle();
+
+    if (!existingErr && existingRow) {
+      if (existingRow.active !== false) {
+        return { error: 'Esta cuenta ya está inscrita en la sala.' };
+      }
+      await supabaseAdmin
+        .from('lobby_players')
+        .update({ active: true, left_at: null })
+        .eq('lobby_id', lobby.id)
+        .eq('player_puuid', player.puuid);
+    } else {
+      const { error: insertErr } = await supabaseAdmin
+        .from('lobby_players')
+        .insert([{
+          lobby_id: lobby.id,
+          player_puuid: player.puuid,
+          start_absolute_lp: player.current_absolute_lp,
+          start_wins: player.wins,
+          start_losses: player.losses,
+        }]);
+
+      if (insertErr) {
+        if (insertErr.code === '23505') {
+          return { error: 'Esta cuenta ya está inscrita en la sala.' };
+        }
+        throw insertErr;
+      }
+    }
+
+    await supabaseAdmin
+      .from('player_snapshots')
+      .insert([{
+        player_puuid: player.puuid,
+        tier: player.tier,
+        division: player.division,
+        lp: player.lp,
+        total_wins: player.wins,
+        total_losses: player.losses,
+      }]);
+
+    // Grant private-room access cookie automatically when joining a private lobby
+    if (lobby.visibility === 'private') {
+      const cookieStore = await cookies();
+      const existing = cookieStore.get(PRIVATE_ACCESS_COOKIE_NAME)?.value;
+      const nextVal = appendPrivateLobbyAccess(existing, lobby.id);
+      const isHttps = headerStore.get('x-forwarded-proto') === 'https';
+      cookieStore.set({
+        name: PRIVATE_ACCESS_COOKIE_NAME,
+        value: nextVal,
+        httpOnly: true,
+        sameSite: 'lax',
+        secure: isHttps,
+        path: '/',
+        maxAge: PRIVATE_ACCESS_MAX_AGE_SECONDS,
+      });
+    }
+
+    return { success: true, lobbyId: lobby.id };
+  } catch (error: unknown) {
+    if (error instanceof RiotApiError) {
+      if (error.status === 404) return { error: 'Invocador no encontrado. Revisa el nombre, TAG y servidor.' };
+      if (error.status === 429) return { error: 'Demasiadas peticiones a Riot. Inténtalo en un momento.' };
+      if (error.status === 401 || error.status === 403) return { error: 'La API Key de Riot no está disponible en este momento.' };
+      if (error.status === 408) return { error: 'Riot tardó demasiado en responder. Inténtalo nuevamente.' };
+    }
+    const errMsg = error instanceof Error ? error.message : 'Error desconocido';
+    console.error('Error in joinLobbyByCode:', errMsg);
+    return { error: 'No se pudo completar la inscripción.' };
   }
 }
 
@@ -243,7 +477,8 @@ export async function refreshLobbyPlayers(lobbyId: string): Promise<RefreshLobby
     const { data: lobbyPlayersWithPlatform, error: fetchError } = await supabaseAdmin
       .from('lobby_players')
       .select('player_puuid, players(game_name, tag_line, platform)')
-      .eq('lobby_id', lobbyId);
+      .eq('lobby_id', lobbyId)
+      .eq('active', true);
 
     if (fetchError && fetchError.code === '42703') {
       const { data: legacyLobbyPlayers, error: legacyFetchError } = await supabaseAdmin
