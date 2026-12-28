@@ -530,6 +530,7 @@ interface RawDirectoryLobbyPlayer {
     | {
         game_name: string;
         tag_line: string;
+        profile_icon_id?: number | null;
         platform?: string | null;
         player_snapshots?: Array<{
           tier: string;
@@ -541,6 +542,7 @@ interface RawDirectoryLobbyPlayer {
     | Array<{
         game_name: string;
         tag_line: string;
+        profile_icon_id?: number | null;
         platform?: string | null;
         player_snapshots?: Array<{
           tier: string;
@@ -600,6 +602,7 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
     player:players (
       game_name,
       tag_line,
+      profile_icon_id,
       platform,
       player_snapshots (
         tier,
@@ -616,6 +619,7 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
     player:players (
       game_name,
       tag_line,
+      profile_icon_id,
       player_snapshots (
         tier,
         division,
@@ -652,15 +656,16 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
     const participantNames: string[] = [];
     const platformSet = new Set<RiotPlatform>();
 
-    let bestLeader: {
+    const rankedCandidates: Array<{
       game_name: string;
       tag_line: string;
+      profile_icon_id: number;
       tier: string;
       division: string;
       lp: number;
       delta: number;
       absLp: number;
-    } | null = null;
+    }> = [];
 
     for (const row of rows) {
       const player = Array.isArray(row.player) ? row.player[0] : row.player;
@@ -682,18 +687,20 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
       const absLp = calculateAbsoluteLP(tier, division, lp);
       const delta = absLp - (row.start_absolute_lp ?? 0);
 
-      if (!bestLeader || absLp > bestLeader.absLp) {
-        bestLeader = {
-          game_name: player.game_name,
-          tag_line: player.tag_line,
-          tier,
-          division,
-          lp,
-          delta,
-          absLp,
-        };
-      }
+      rankedCandidates.push({
+        game_name: player.game_name,
+        tag_line: player.tag_line,
+        profile_icon_id: typeof player.profile_icon_id === 'number' ? player.profile_icon_id : 0,
+        tier,
+        division,
+        lp,
+        delta,
+        absLp,
+      });
     }
+
+    rankedCandidates.sort((a, b) => b.absLp - a.absLp);
+    const bestLeader = rankedCandidates[0] ?? null;
 
     return {
       id: lobby.id,
@@ -707,12 +714,19 @@ export async function getLobbyDirectory(limit: number = 50): Promise<LobbyDirect
         ? {
             game_name: bestLeader.game_name,
             tag_line: bestLeader.tag_line,
+            profile_icon_id: bestLeader.profile_icon_id,
             tier: bestLeader.tier,
             division: bestLeader.division,
             lp: bestLeader.lp,
             delta: bestLeader.delta,
           }
         : null,
+      top_players: rankedCandidates.slice(0, 3).map((p) => ({
+        game_name: p.game_name,
+        profile_icon_id: p.profile_icon_id,
+        tier: p.tier,
+        delta: p.delta,
+      })),
       platforms: Array.from(platformSet),
       participant_names: participantNames,
     };

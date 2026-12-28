@@ -10,7 +10,9 @@ import {
 import {
   filterAndSortLobbies,
   formatCompactViews,
+  getTierDotColor,
 } from '@/lib/lobby-directory';
+import { getChampionSplashUrl } from '@/lib/ddragon';
 import {
   MAX_TRACKED_LOBBIES,
   VIEW_DEDUP_WINDOW_MS,
@@ -29,8 +31,16 @@ describe('Lobby discovery search, sorting & views deduplication', () => {
       assert.ok(lobby.views_count > 0, `${lobby.id} should have realistic views_count`);
       assert.ok(lobby.player_count >= 5, `${lobby.id} should have players`);
       assert.ok(lobby.leader !== null, `${lobby.id} should expose a leader`);
+      assert.equal(typeof lobby.leader?.profile_icon_id, 'number');
+      assert.equal(lobby.top_players.length, 3, `${lobby.id} should expose top 3 avatars`);
       assert.equal(/demo|exhibici/i.test(lobby.name), false, `Name should not contain demo label: ${lobby.name}`);
     }
+
+    assert.equal(getTierDotColor('CHALLENGER'), '#F4D06F');
+    assert.equal(
+      getChampionSplashUrl('Ahri', 0),
+      'https://ddragon.leagueoflegends.com/cdn/img/champion/splash/Ahri_0.jpg',
+    );
   });
 
   it('sorts lobbies by Más visitadas (default), Más recientes, and Más jugadores', () => {

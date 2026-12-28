@@ -62,6 +62,12 @@ export function getChampionIconUrl(version: string, championName: string): strin
   return `https://ddragon.leagueoflegends.com/cdn/${safeVersion}/img/champion/${encodeURIComponent(safeChampion)}.png`;
 }
 
+export function getChampionSplashUrl(championName: string, skinNum: number = 0): string {
+  const safeChampion = (championName || 'Aatrox').trim() || 'Aatrox';
+  const safeSkin = Number.isInteger(skinNum) && skinNum >= 0 ? skinNum : 0;
+  return `https://ddragon.leagueoflegends.com/cdn/img/champion/splash/${encodeURIComponent(safeChampion)}_${safeSkin}.jpg`;
+}
+
 export function getItemIconUrl(version: string, itemId: number): string {
   const safeVersion = version || FALLBACK_DDRAGON_VERSION;
   return `https://ddragon.leagueoflegends.com/cdn/${safeVersion}/img/item/${itemId}.png`;

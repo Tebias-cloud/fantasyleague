@@ -5,9 +5,17 @@ export type LobbySortOrder = 'views' | 'recent' | 'players';
 export interface LobbyLeaderPreview {
   game_name: string;
   tag_line: string;
+  profile_icon_id: number;
   tier: string;
   division: string;
   lp: number;
+  delta: number;
+}
+
+export interface LobbyTopPlayerPreview {
+  game_name: string;
+  profile_icon_id: number;
+  tier: string;
   delta: number;
 }
 
@@ -20,6 +28,7 @@ export interface LobbyDirectoryItem {
   views_count: number;
   player_count: number;
   leader: LobbyLeaderPreview | null;
+  top_players: LobbyTopPlayerPreview[];
   platforms: RiotPlatform[];
   participant_names: string[];
 }
@@ -72,8 +81,8 @@ export function formatCompactViews(count: number): string {
 export function formatCompactLeaderRank(leader: LobbyLeaderPreview): string {
   const tier = (leader.tier || 'UNRANKED').toUpperCase();
   if (tier === 'UNRANKED') return 'Unranked';
-  if (tier === 'CHALLENGER') return `Chall · ${leader.lp} LP`;
-  if (tier === 'GRANDMASTER') return `GM · ${leader.lp} LP`;
+  if (tier === 'CHALLENGER') return `Challenger · ${leader.lp} LP`;
+  if (tier === 'GRANDMASTER') return `Grandmaster · ${leader.lp} LP`;
   if (tier === 'MASTER') return `Master · ${leader.lp} LP`;
 
   const labels: Record<string, string> = {
@@ -88,4 +97,31 @@ export function formatCompactLeaderRank(leader: LobbyLeaderPreview): string {
 
   const name = labels[tier] ?? tier;
   return `${name} ${leader.division}`.trim();
+}
+
+export function getTierDotColor(tierInput: string | undefined): string {
+  switch ((tierInput || '').toUpperCase()) {
+    case 'CHALLENGER':
+      return '#F4D06F';
+    case 'GRANDMASTER':
+      return '#F87171';
+    case 'MASTER':
+      return '#C084FC';
+    case 'DIAMOND':
+      return '#60A5FA';
+    case 'EMERALD':
+      return '#34D399';
+    case 'PLATINUM':
+      return '#2DD4BF';
+    case 'GOLD':
+      return '#D4AF5A';
+    case 'SILVER':
+      return '#94A3B8';
+    case 'BRONZE':
+      return '#CD7F32';
+    case 'IRON':
+      return '#78716C';
+    default:
+      return '#64748B';
+  }
 }

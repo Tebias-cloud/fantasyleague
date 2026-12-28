@@ -2,20 +2,14 @@
 
 import { useMemo, useState } from 'react';
 import Link from 'next/link';
-import {
-  ArrowUpRight,
-  Clock,
-  Crown,
-  Eye,
-  Search,
-  Swords,
-  Users,
-  X,
-} from 'lucide-react';
+import { ArrowUpRight, Eye, Search, Swords, X } from 'lucide-react';
+import RiotAvatar from '@/components/RiotAvatar';
+import { FALLBACK_DDRAGON_VERSION } from '@/lib/ddragon';
 import {
   filterAndSortLobbies,
   formatCompactLeaderRank,
   formatCompactViews,
+  getTierDotColor,
   type LobbyDirectoryItem,
   type LobbySortOrder,
 } from '@/lib/lobby-directory';
@@ -23,8 +17,8 @@ import { RIOT_PLATFORM_MAP } from '@/lib/riot-regions';
 
 interface LobbyDirectoryProps {
   lobbies: LobbyDirectoryItem[];
+  ddragonVersion?: string;
   defaultSort?: LobbySortOrder;
-  sectionLabel?: string;
 }
 
 const SORT_OPTIONS: Array<{ value: LobbySortOrder; label: string }> = [
@@ -41,8 +35,8 @@ function getRemainingDays(endDateIso: string): number {
 
 export default function LobbyDirectory({
   lobbies,
+  ddragonVersion = FALLBACK_DDRAGON_VERSION,
   defaultSort = 'views',
-  sectionLabel,
 }: LobbyDirectoryProps) {
   const [query, setQuery] = useState('');
   const [sortBy, setSortBy] = useState<LobbySortOrder>(defaultSort);
@@ -52,40 +46,38 @@ export default function LobbyDirectory({
     [lobbies, query, sortBy],
   );
 
-  const activeSortLabel =
-    SORT_OPTIONS.find((opt) => opt.value === sortBy)?.label ?? 'Más visitadas';
-
   return (
     <div className="space-y-5">
-      {/* Search + Sort Bar */}
-      <div className="flex flex-col sm:flex-row sm:items-center gap-3">
-        <div className="relative flex-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-slate-500" />
+      {/* Toolbar: Sharp Search + Flat Broadcast Underline Tabs */}
+      <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-white/[0.08]">
+        {/* Search Input */}
+        <div className="relative w-full md:max-w-xs pb-3 md:pb-2.5">
+          <Search className="pointer-events-none absolute left-3 top-[11px] w-4 h-4 text-slate-500" />
           <input
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Buscar sala o Riot ID..."
             aria-label="Buscar sala o Riot ID"
-            className="w-full bg-[#10141D] border border-white/[0.08] hover:border-white/[0.14] focus:border-[#C89B3C]/50 rounded-xl pl-10 pr-9 py-2.5 text-sm text-white placeholder-slate-500 outline-none transition-colors"
+            className="w-full bg-[#0D1018] border border-white/[0.09] hover:border-white/[0.16] focus:border-[#C89B3C]/60 rounded-sm pl-9 pr-8 py-2 text-sm text-white placeholder-slate-500 outline-none transition-colors"
           />
           {query && (
             <button
               type="button"
               onClick={() => setQuery('')}
               aria-label="Limpiar búsqueda"
-              className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-md text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
+              className="absolute right-2 top-[7px] p-1 text-slate-500 hover:text-slate-200 transition-colors cursor-pointer"
             >
               <X className="w-3.5 h-3.5" />
             </button>
           )}
         </div>
 
-        {/* Sort Segmented Control */}
+        {/* Flat Underline Tabs (responsive without crowding on 360-390px) */}
         <div
-          role="group"
+          role="tablist"
           aria-label="Ordenar salas"
-          className="inline-flex items-center p-1 rounded-xl bg-[#10141D] border border-white/[0.08] shrink-0 overflow-x-auto"
+          className="flex items-center justify-between sm:justify-start gap-4 sm:gap-6 overflow-x-auto -mb-px"
         >
           {SORT_OPTIONS.map((option) => {
             const active = sortBy === option.value;
@@ -93,11 +85,13 @@ export default function LobbyDirectory({
               <button
                 key={option.value}
                 type="button"
+                role="tab"
+                aria-selected={active}
                 onClick={() => setSortBy(option.value)}
-                className={`px-3 py-1.5 rounded-lg text-xs font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                className={`relative pb-2.5 text-xs sm:text-[13px] font-medium whitespace-nowrap transition-colors cursor-pointer border-b-2 ${
                   active
-                    ? 'bg-[#C89B3C]/15 text-[#D4AF5A] border border-[#C89B3C]/30'
-                    : 'text-slate-400 hover:text-slate-200 border border-transparent'
+                    ? 'text-white border-[#C89B3C]'
+                    : 'text-slate-400 hover:text-slate-200 border-transparent'
                 }`}
               >
                 {option.label}
@@ -107,22 +101,10 @@ export default function LobbyDirectory({
         </div>
       </div>
 
-      {/* Subtle count line */}
-      <div className="flex items-center justify-between text-xs text-slate-500">
-        <span className="font-medium text-slate-400">
-          {sectionLabel ?? activeSortLabel}
-        </span>
-        <span className="tabular-nums">
-          {visibleLobbies.length} {visibleLobbies.length === 1 ? 'sala' : 'salas'}
-        </span>
-      </div>
-
       {/* Empty state */}
       {visibleLobbies.length === 0 ? (
-        <div className="bg-[#10141D] border border-white/[0.07] rounded-2xl p-10 text-center space-y-2.5">
-          <div className="w-10 h-10 bg-white/[0.04] rounded-xl flex items-center justify-center mx-auto border border-white/[0.08]">
-            <Swords className="w-4 h-4 text-slate-400" />
-          </div>
+        <div className="bg-[#10141D] border border-white/[0.08] rounded-sm p-10 text-center space-y-2.5">
+          <Swords className="w-5 h-5 text-slate-500 mx-auto" />
           <p className="text-sm font-medium text-slate-200">
             {query.trim()
               ? `Sin resultados para "${query.trim()}"`
@@ -139,108 +121,129 @@ export default function LobbyDirectory({
           )}
         </div>
       ) : (
-        /* Scannable 2-column Lobby Grid */
+        /* Flat Sharp Esports Lobby Grid */
         <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {visibleLobbies.map((lobby) => {
             const diffDays = getRemainingDays(lobby.end_date);
             const isActive = diffDays > 0;
             const leader = lobby.leader;
             const deltaPositive = (leader?.delta ?? 0) >= 0;
-            const shownPlatforms = lobby.platforms.slice(0, 3);
-            const extraPlatforms = Math.max(0, lobby.platforms.length - shownPlatforms.length);
+            const regionCodes = lobby.platforms
+              .slice(0, 3)
+              .map((p) => RIOT_PLATFORM_MAP[p].code);
+            const extraRegions = Math.max(0, lobby.platforms.length - regionCodes.length);
 
             return (
               <Link
                 key={lobby.id}
                 href={`/lobbies/${lobby.id}`}
-                className="group bg-[#10141D] border border-white/[0.08] hover:border-[#C89B3C]/40 rounded-2xl p-5 transition-colors flex flex-col justify-between gap-4"
+                className="group bg-[#10141D] border border-white/[0.08] border-l-2 border-l-white/[0.14] hover:border-white/[0.16] hover:border-l-[#C89B3C] rounded-sm p-4 sm:p-5 transition-colors flex flex-col justify-between gap-4"
               >
-                {/* Row 1: Status + Name + Views */}
+                {/* Top Row: Status + Display Room Title + Plain Views */}
                 <div className="flex items-start justify-between gap-3">
-                  <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="flex items-center gap-2 min-w-0">
                     <span
-                      className={`w-2 h-2 rounded-full shrink-0 ${
+                      className={`w-1.5 h-1.5 rounded-full shrink-0 ${
                         isActive ? 'bg-emerald-400' : 'bg-slate-600'
                       }`}
                     />
-                    <h2 className="text-base font-semibold text-slate-100 group-hover:text-white transition-colors truncate">
+                    <h2 className="font-display font-bold uppercase tracking-[0.03em] text-xl leading-tight text-slate-100 group-hover:text-white transition-colors truncate">
                       {lobby.name}
                     </h2>
                   </div>
 
                   <span
                     title={`${lobby.views_count} visitas`}
-                    className="inline-flex items-center gap-1 text-xs text-slate-400 tabular-nums shrink-0 bg-[#0A0D13] border border-white/[0.06] rounded-md px-2 py-0.5"
+                    className="inline-flex items-center gap-1.5 text-xs text-slate-400 tabular-nums shrink-0 pt-0.5"
                   >
-                    <Eye className="w-3 h-3 text-slate-500" />
+                    <Eye className="w-3.5 h-3.5 text-slate-500" />
                     {formatCompactViews(lobby.views_count)}
                   </span>
                 </div>
 
-                {/* Row 2: Leader + Delta LP */}
+                {/* Middle Row: #1 Leader with official Riot Data Dragon Avatar + Bold Display LP (no nested box/pill) */}
                 {leader ? (
-                  <div className="flex items-center justify-between gap-3 rounded-xl bg-[#0A0D13] border border-white/[0.06] px-3.5 py-2.5">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <Crown className="w-3.5 h-3.5 text-[#D4AF5A] shrink-0" />
-                      <span className="text-sm font-medium text-slate-100 truncate">
-                        {leader.game_name}
-                      </span>
-                      <span className="text-xs text-slate-500 truncate hidden sm:inline">
-                        {formatCompactLeaderRank(leader)}
-                      </span>
+                  <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/[0.06]">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <RiotAvatar
+                        iconId={leader.profile_icon_id}
+                        name={leader.game_name}
+                        ddragonVersion={ddragonVersion}
+                        size="md"
+                        highlight
+                      />
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span className="font-display font-bold text-xs tracking-wider text-[#D4AF5A]">
+                            #1
+                          </span>
+                          <span className="text-sm font-semibold text-white truncate">
+                            {leader.game_name}
+                          </span>
+                        </div>
+                        <div className="flex items-center gap-1.5 text-xs text-slate-400 tabular-nums mt-0.5">
+                          <span
+                            className="w-1.5 h-1.5 rounded-full shrink-0"
+                            style={{ backgroundColor: getTierDotColor(leader.tier) }}
+                          />
+                          <span className="truncate">{formatCompactLeaderRank(leader)}</span>
+                        </div>
+                      </div>
                     </div>
 
-                    <span
-                      className={`text-xs font-semibold tabular-nums shrink-0 px-2 py-0.5 rounded-md border ${
-                        deltaPositive
-                          ? 'text-emerald-300 bg-emerald-500/[0.08] border-emerald-500/20'
-                          : 'text-rose-300 bg-rose-500/[0.08] border-rose-500/20'
-                      }`}
-                    >
-                      {leader.delta > 0 ? `+${leader.delta}` : leader.delta} LP
-                    </span>
+                    <div className="text-right shrink-0">
+                      <span
+                        className={`font-display font-bold text-2xl leading-none tracking-[0.02em] tabular-nums ${
+                          deltaPositive ? 'text-emerald-300' : 'text-rose-300'
+                        }`}
+                      >
+                        {leader.delta > 0 ? `+${leader.delta}` : leader.delta}{' '}
+                        <span className="text-sm font-semibold opacity-80">LP</span>
+                      </span>
+                    </div>
                   </div>
                 ) : (
-                  <div className="rounded-xl bg-[#0A0D13] border border-white/[0.06] px-3.5 py-2.5 text-xs text-slate-500">
+                  <div className="pt-3 border-t border-white/[0.06] text-xs text-slate-500">
                     Sin participantes aún
                   </div>
                 )}
 
-                {/* Row 3: Players · Remaining Days · Regions · Hover Arrow */}
-                <div className="flex items-center justify-between gap-3 text-xs text-slate-400 tabular-nums">
-                  <div className="flex items-center gap-3.5 min-w-0 flex-wrap">
-                    <span className="inline-flex items-center gap-1.5">
-                      <Users className="w-3.5 h-3.5 text-slate-500" />
-                      <span>
-                        <strong className="text-slate-200 font-medium">{lobby.player_count}</strong>{' '}
-                        {lobby.player_count === 1 ? 'jugador' : 'jugadores'}
-                      </span>
-                    </span>
+                {/* Bottom Row: Top-3 Data Dragon Mini-Avatars + Plain Metadata + Arrow */}
+                <div className="flex items-center justify-between gap-3 pt-3 border-t border-white/[0.06] text-xs text-slate-400 tabular-nums">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {lobby.top_players.length > 0 && (
+                      <div className="flex items-center -space-x-1 shrink-0">
+                        {lobby.top_players.map((player) => (
+                          <RiotAvatar
+                            key={player.game_name}
+                            iconId={player.profile_icon_id}
+                            name={player.game_name}
+                            ddragonVersion={ddragonVersion}
+                            size="xs"
+                            className="ring-1 ring-[#10141D]"
+                          />
+                        ))}
+                      </div>
+                    )}
 
-                    <span className="inline-flex items-center gap-1.5">
-                      <Clock className="w-3.5 h-3.5 text-slate-500" />
+                    <div className="flex items-center gap-1.5 truncate">
+                      <span className="text-slate-200 font-medium">{lobby.player_count} jug.</span>
+                      <span className="text-slate-600">·</span>
                       {isActive ? (
-                        <span>{diffDays}d restantes</span>
+                        <span>{diffDays}d</span>
                       ) : (
                         <span className="text-rose-300">Finalizada</span>
                       )}
-                    </span>
-
-                    {shownPlatforms.length > 0 && (
-                      <div className="hidden sm:flex items-center gap-1">
-                        {shownPlatforms.map((plat) => (
-                          <span
-                            key={plat}
-                            className="text-[10px] font-medium text-slate-400 bg-white/[0.04] border border-white/[0.07] px-1.5 py-0.5 rounded"
-                          >
-                            {RIOT_PLATFORM_MAP[plat].code}
+                      {regionCodes.length > 0 && (
+                        <>
+                          <span className="text-slate-600">·</span>
+                          <span className="text-slate-400 truncate">
+                            {regionCodes.join(' / ')}
+                            {extraRegions > 0 ? ` +${extraRegions}` : ''}
                           </span>
-                        ))}
-                        {extraPlatforms > 0 && (
-                          <span className="text-[10px] text-slate-500">+{extraPlatforms}</span>
-                        )}
-                      </div>
-                    )}
+                        </>
+                      )}
+                    </div>
                   </div>
 
                   <ArrowUpRight className="w-4 h-4 text-slate-500 group-hover:text-[#D4AF5A] transition-colors shrink-0" />

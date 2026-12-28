@@ -1,10 +1,21 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import { Barlow_Condensed, Inter } from "next/font/google";
 import "./globals.css";
 import Navbar from "@/components/Navbar";
 import Footer from "@/components/Footer";
 
-const inter = Inter({ subsets: ["latin"] });
+const inter = Inter({
+  subsets: ["latin"],
+  variable: "--font-inter",
+  display: "swap",
+});
+
+const barlowCondensed = Barlow_Condensed({
+  subsets: ["latin"],
+  weight: ["600", "700"],
+  variable: "--font-barlow-condensed",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "SoloQ Race — League of Legends Standings",
@@ -17,8 +28,11 @@ export default function RootLayout({
   children: React.ReactNode;
 }>) {
   return (
-    <html lang="es" className="dark">
-      <body className={`${inter.className} bg-[#090B10] text-slate-100 antialiased min-h-screen flex flex-col`}>
+    <html
+      lang="es"
+      className={`dark ${inter.variable} ${barlowCondensed.variable}`}
+    >
+      <body className="font-sans bg-[#090B10] text-slate-100 antialiased min-h-screen flex flex-col">
         <Navbar />
         <div className="flex-1 flex flex-col">
           {children}

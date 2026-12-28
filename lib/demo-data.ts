@@ -678,12 +678,19 @@ export function getDemoLobbyDirectory(): LobbyDirectoryItem[] {
         ? {
             game_name: leaderPlayer.game_name,
             tag_line: leaderPlayer.tag_line,
+            profile_icon_id: leaderPlayer.profile_icon_id,
             tier: leaderPlayer.tier,
             division: leaderPlayer.division,
             lp: leaderPlayer.lp,
             delta: leaderPlayer.delta,
           }
         : null,
+      top_players: rankedByLp.slice(0, 3).map((p) => ({
+        game_name: p.game_name,
+        profile_icon_id: p.profile_icon_id,
+        tier: p.tier,
+        delta: p.delta,
+      })),
       platforms,
       participant_names: players.map((p) => `${p.game_name}#${p.tag_line}`),
     };
